@@ -1,6 +1,6 @@
-# VY 0.2.0 · un singur VBF, fără Homebrew (experimental)
+# VY 0.3.0 · un singur VBF, fără Homebrew (experimental)
 
-[VY_v0.2.0.vbf](VY_v0.2.0.vbf?raw=true) instalează direct de pe stick, pe Sensus **IHU 3.2**, două iconițe. Alegi apăsând pe una:
+[VY_v0.3.0.vbf](VY_v0.3.0.vbf?raw=true) instalează direct de pe stick, pe Sensus **IHU 3.2**, două iconițe. Alegi apăsând pe una:
 
 | Iconiță | ID provizoriu | Ce trebuie să existe în mașină |
 |---|---|---|
@@ -10,7 +10,7 @@
 Rulează doar una odată. Când o deschizi pe cealaltă, prima eliberează ecranul din bord și decodorul video, apoi se închide. Dacă nu se închide în 10 secunde, a doua nu pornește: așteaptă puțin și apasă din nou.
 
 > [!CAUTION]
-> Software neoficial, **neverificat în mașină**. Poate bloca sau defecta definitiv unitatea multimedia. Nu există o procedură verificată de dezinstalare sau recuperare. Testează doar staționat și oprește-te dacă apar probleme cu ecranul, camera, sunetul sau comenzile.
+> Software neoficial, **neverificat în mașină**. Poate bloca sau defecta definitiv unitatea multimedia. Dezinstalarea din aplicație nu a fost încercată în mașină și nu există o recuperare verificată. Testează doar staționat și oprește-te dacă apar probleme cu ecranul, camera, sunetul sau comenzile.
 
 ## Ce se vede în bord (virtual cockpit)
 
@@ -35,19 +35,32 @@ Dacă unitatea cade de două ori la conectare cu harta CarPlay pornită, harta s
 
 ## Instalare
 
-1. Dezinstalează CarPlay Full, Lysview și Android Auto+, dacă le ai. Dacă ai VY-CarPlay / VY-AA 0.1.0 din Homebrew, VBF-ul le scrie peste, cu aceleași ID-uri.
-2. Stick FAT32, partiționat MBR, cu **un singur** VBF: `VY_v0.2.0.vbf`.
+1. Dezinstalează CarPlay Full, Lysview și Android Auto+, dacă le ai ([cum](#dezinstalare)). VY-CarPlay / VY-AA mai vechi nu trebuie scoase: VBF-ul le scrie peste, dar ține-le închise în timpul instalării.
+2. Stick FAT32, partiționat MBR, cu **un singur** VBF: `VY_v0.3.0.vbf`.
 3. Pe macOS, înainte de ejectare: `dot_clean -m /Volumes/VOLVO` (cu numele stickului tău).
 4. Cu mașina staționată: introdu stickul, acceptă actualizarea Gracenote și nu o întrerupe.
 5. Lasă stickul, încuie mașina circa cinci minute, descuie. Scoate stickul după ce apar cele două iconițe.
 
 | | |
 |---|---|
-| Parte / revizie USB | 31667039 / DI (după DG și DH) |
-| Mărime | 3122126 octeți |
-| SHA-256 | `4bdc055c18a6a3dd3e8ba343232fe13745d4bbe55f0858c6354cf413fa561ac3` |
+| Parte / revizie USB | 31667039 / DJ (după DG, DH și DI) |
+| Mărime | 3124830 octeți |
+| SHA-256 | `f03d3f46f1baa041e3b9e054a88df1ce5cc3b3c84d2670d456132f1c3878c410` |
 
 Jurnale: CarPlay în `\HDD3\Qt\0x000000E7\data\out`, Android Auto în `\HDD3\vy\logs\VYAA`.
+
+## Dezinstalare
+
+**VY**, fiecare aplicație separat, cu mașina parcată și telefonul deconectat:
+
+- VY-CarPlay: pe tot ecranul, butonul **Uninstall** din dreapta sus, apoi încă o dată **Uninstall**.
+- VY-AA: Settings → Advanced → **Uninstall**, apoi încă o dată **Uninstall**.
+
+Aplicația dă înapoi ecranul din bord, se închide și cere managerului de aplicații al mașinii (QtArbiter) să o șteargă cu tot cu setări. Iconița ar trebui să dispară fără restart. Dacă mașina refuză, aplicația rămâne, iar la următoarea deschidere butonul spune asta și poți încerca din nou. Cererea este cea pe care o folosește Homebrew, care a șters așa alte aplicații într-o mașină cu IHU 3.2. Ca o aplicație să se șteargă **pe ea însăși** nu a fost încercat decât în emulator. Jurnalele din `\HDD3\vy\logs` rămân.
+
+**Aplicații instalate prin Homebrew**: din Homebrew, lista aplicațiilor instalate → Uninstall.
+
+**CarPlay Full, Lysview sau altele instalate direct din VBF**: nu există o metodă verificată. Homebrew nu șterge ce nu a instalat el, iar VY le lasă neatinse. Nu se știe dacă resetarea la setările din fabrică le șterge.
 
 ## Compilare
 
@@ -55,12 +68,16 @@ Python 3.9 sau mai nou. Nu trebuie nici Homebrew (brew), nici Xcode, nici ImageM
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install ziglang==0.17.1 pillow
-.venv/bin/python vy/build.py DI
+.venv/bin/python vy/build.py DJ
 ```
 
-Rezultatul: `vy/build/VY_v0.2.0.vbf`. Pentru o nouă instalare folosește litere mai mari (DJ, DK ...).
+Rezultatul: `vy/build/VY_v0.3.0.vbf`. Pentru o nouă instalare folosește litere mai mari (DK, DL ...).
 
-## Modificări față de 0.1.0
+## Modificări
+
+0.3.0: buton de dezinstalare în ambele aplicații ([vy/shared/removal.h](vy/shared/removal.h)).
+
+0.2.0, față de 0.1.0:
 
 - un VBF comun în locul catalogului Homebrew ([vy/build.py](vy/build.py));
 - predarea între cele două programe ([vy/shared/handover.h](vy/shared/handover.h));

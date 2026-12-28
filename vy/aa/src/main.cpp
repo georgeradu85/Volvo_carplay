@@ -5,6 +5,8 @@
 #include "view.h"
 #include "args.h"
 #include "../../shared/handover.h"
+#include "../../shared/removal.h"
+int view_removes, view_refused;
 extern "C" {
 #include "cluster.h"
 }
@@ -39,6 +41,7 @@ extern "C" int ihu_main(void)
   args_get(&args);
   LOG("[view] VYAA " APP_VERSION " in %S, %d arguments: %S; ihu_main at %x", dir, args.argc - 1, ihu_cmdline ? ihu_cmdline : L"(none)", (unsigned)ihu_main);
   if (!vy_take_over(L"AA", L"CarPlay")) { LOGE("[view] VY-CarPlay has not left: not started"); log_run(); log_flush(); return 0; }
+  view_refused = vy_was_refused(data);
   settings_load(); g_set.wireless = 0; // USB only
   video_check();
   plane_check();
@@ -93,6 +96,7 @@ extern "C" int ihu_main(void)
   map_end();
   cluster_end(1000);                                       /* the driver display is given back by the thread that has it */
   video_end(2500);
+  if (view_removes) vy_remove(L"0x000000E8", data);
   Sleep(400);
   log_flush();
   return rc;

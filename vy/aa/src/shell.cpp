@@ -173,6 +173,7 @@ public:
     if (last.layoutState == 3) done = true;
     switch (what) {
     case 1: usb_retry(); return;
+    case 27: if (!view_removes) { view_removes = 1; QCoreApplication::quit(); } return;      /* the rest is at the end of main.cpp */
     case 2: session_show(); return;
     case 3:                                            /* 1280: upright, 720 x 1280 */
       if (v == 1280 && ihu30()) return;
@@ -249,6 +250,7 @@ public:
   {
     loaded = true;
     showSettings();
+    set("refused", view_refused);
     beat = startTimer(20, Qt::CoarseTimer);
     if (!sysui) {                                      /* no way to ask the unit: just show it */
       last.x = 10; last.y = 56; last.width = 748; last.height = 856; last.layoutState = 4;

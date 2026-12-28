@@ -6,7 +6,10 @@
 #include "view.h"
 #include "args.h"
 #include "../../shared/handover.h"
-extern "C" { int has_mark(const wchar_t *name); void keep_mark(const wchar_t *name, int on); }      /* core/internal.h */
+extern "C" { int has_mark(const wchar_t *name); void keep_mark(const wchar_t *name, int on);      /* core/internal.h */
+  HANDLE thread_start(const char *name, DWORD (*fn)(void *), void *arg, DWORD stack, int priority); void *dll_function(HANDLE dll, const char *name); HANDLE dll_load(const char *name); }
+#include "../../shared/removal.h"
+int view_removes, view_refused;
 
 void operator delete(void *) noexcept {}                 /* nothing here is ever freed */
 void operator delete(void *, unsigned int) noexcept {}
@@ -49,6 +52,7 @@ extern "C" int ihu_main(void)
   wsprintfW(path, L"%s\\main.qml", qdir);
 
   if (!vy_take_over(L"CarPlay", L"AA")) { LOGE("[view] VY-AA has not left: not started"); log_sync(); return 0; }
+  view_refused = vy_was_refused(g_data);
   carplay_start();                                         /* before Qt, which takes up to ten seconds while the unit starts: the iPhone may connect meanwhile */
 
   map_at_first();
@@ -74,6 +78,7 @@ extern "C" int ihu_main(void)
   LOG("[view] entering the event loop");
   int rc = QGuiApplication::exec();
   carplay_end();
+  if (view_removes) vy_remove(L"0x000000E7", g_data);
   LOG("[view] exit %d", rc);
   log_sync();                                          /* the decoders are closed by now; this is for the log only */
   return rc;

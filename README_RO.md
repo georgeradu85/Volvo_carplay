@@ -1,6 +1,6 @@
 # Volvo Sensus — CarPlay pe tot ecranul (instalare directă prin USB)
 
-> **Nou, experimental:** [VY 0.2.0](VY-DIRECT.md): CarPlay și Android Auto într-un singur VBF, fără Homebrew.
+> **Nou, experimental:** [VY 0.3.0](VY-DIRECT.md): CarPlay și Android Auto într-un singur VBF, fără Homebrew.
 
 [🇬🇧 English](README.md) · [Descarcă installerul VBF](CarPlayF_v0.6.4-beta.vbf?raw=true)
 

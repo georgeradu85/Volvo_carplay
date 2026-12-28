@@ -21,12 +21,16 @@ Item {
     property int dim: 0                           // dim_state: the iPhone's map on the driver display
     property int dimRate: 0                       // pictures a second it was switched on with
     property int under: 0                         // carplay_plane. 1: an IHU 3.0, where the picture lies under this page and only in full view
+    property int refused: 0                       // 1: the car was asked to take this app off, and has not done it
+    property bool sure: false                     // the question before that is open
     signal fullScreenAsked()
-    signal command(int what, int value)           // 1: carplay_resize, 2: carplay_show(value), 3: carplay_press, 4: dim_map(value), 5: dim_way(value)
+    signal command(int what, int value)           // 1: carplay_resize, 2: carplay_show(value), 3: carplay_press, 4: dim_map(value), 5: dim_way(value), 6: take this app off the car
     property bool shown: layoutState === 3 || layoutState === 4
     property bool showing: shown && live === 2 && (full || !under)
     property bool full: layoutState === 4
 
+    onFullChanged: sure = false
+    onShowingChanged: sure = false
     onShownChanged: command(2, shown ? 1 : 0)
     onCarChanged: if (car === 2 && shown) command(2, 1)      // after an iPhone was unplugged
 
@@ -67,6 +71,41 @@ Item {
                     : plane.dim === -3 ? "not possible with this car's software" : plane.dim === -5 ? "too slow, until the iPhone connects again" : "failed (" + plane.dim + ")")
             }
             MouseArea { id: mapTouch; anchors.fill: parent; onClicked: plane.command(4, plane.dim === 0 || plane.dim === -1 ? 30 : 0) }
+        }
+        Rectangle {
+            objectName: "remove"
+            visible: plane.full && !plane.showing
+            anchors.right: parent.right; anchors.rightMargin: 36; anchors.top: parent.top; anchors.topMargin: 36
+            width: plane.refused ? 460 : 200; height: 76; radius: 14
+            color: removeTouch.pressed ? "#5a2b2b" : "#2a2a2e"
+            Text { anchors.centerIn: parent; text: plane.refused ? "Not uninstalled last time. Try again" : "Uninstall"; color: "#ffffff"; font.pixelSize: 24 }
+            MouseArea { id: removeTouch; anchors.fill: parent; onClicked: plane.sure = true }
+        }
+        Rectangle {                               // the question, over all of it
+            objectName: "question"
+            visible: plane.sure
+            anchors.fill: parent; color: "#131315"
+            MouseArea { anchors.fill: parent }    // nothing leaks through to the page behind
+            Text {
+                anchors.centerIn: parent; anchors.verticalCenterOffset: -120
+                width: parent.width - 72; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
+                color: "#ffffff"; font.pixelSize: 30
+                text: "Uninstall VY-CarPlay and its settings? The app closes. The car's own CarPlay and VY-AA stay."
+            }
+            Rectangle {
+                objectName: "keep"
+                x: 36; anchors.bottom: parent.bottom; anchors.bottomMargin: 220; width: (parent.width - 108) / 2; height: 100; radius: 14
+                color: keepTouch.pressed ? "#284558" : "#1d2c38"
+                Text { anchors.centerIn: parent; text: "Keep"; color: "#ffffff"; font.pixelSize: 28 }
+                MouseArea { id: keepTouch; anchors.fill: parent; onClicked: plane.sure = false }
+            }
+            Rectangle {
+                objectName: "off"
+                anchors.right: parent.right; anchors.rightMargin: 36; anchors.bottom: parent.bottom; anchors.bottomMargin: 220; width: (parent.width - 108) / 2; height: 100; radius: 14
+                color: offTouch.pressed ? "#a04040" : "#7a2f2f"
+                Text { anchors.centerIn: parent; text: "Uninstall"; color: "#ffffff"; font.pixelSize: 28 }
+                MouseArea { id: offTouch; anchors.fill: parent; onClicked: { plane.sure = false; plane.command(6, 1) } }
+            }
         }
     }
 }

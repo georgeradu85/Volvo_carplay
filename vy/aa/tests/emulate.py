@@ -28,7 +28,7 @@ import second  # noqa: E402
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
-TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149") else None      # python build.py test: with stand-ins for the map's decoder and surface
+TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149", "152", "153") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
 OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY)
 CERTS = os.path.join(HERE, "build", "host", "certs")
@@ -168,6 +168,7 @@ def run(t, result=None):
     if stop is None:
         t.wake = NEVER
         if t in threads: threads.remove(t); stacks.append(t.place)
+        events[getattr(t, "handle", 0)] = True               # who waits for the thread goes on
         return "ended"
     t.pc = uc.reg_read(UC_ARM_REG_LR)
     t.ctx = uc.context_save()
@@ -295,7 +296,7 @@ VIDEO, unit30 = 0x40000000, None                       # an IHU 3.0: its video m
 def make_30(plane=False, **k):
     """plane: as the unit comes, with its own filters and video plane (graph30.c); otherwise the setting that asks for vdp.c"""
     global unit30
-    if STORY not in ("139", "140", "141", "142"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
+    if STORY not in ("139", "140", "141", "142", "152", "153"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
     missing.add("libomxr_core.dll"); uc.mem_map(VIDEO, second.SIZE)
     if not plane: os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("decoder_30 = 1\r\n")
     unit30 = second.Second(uc.mem_read, uc.mem_write, VIDEO, lambda name: events.__setitem__(Usb.events[name], True), picture, **k)
@@ -347,7 +348,9 @@ class Plane:
 
 class Vy:
     """the named events of shared/handover.h, which VY-CarPlay and VY-AA see both: there for as long as somebody has them"""
-    at, users, quits = {}, {}, 0
+    at, users, quits, texts, removed, answer = {}, {}, 0, {}, None, 0      # removed: what QtArbiter was asked, and how things stood then
+    object = state = lambda: None
+    made = 0                                             # IPILib's one object in the program
 
     @staticmethod
     def open(name, on, make):
@@ -470,6 +473,10 @@ def on_call(_uc, at, _size, _):
     elif n == "FlushFileBuffers": files[arg(0)].flush(); r = 1
     elif n == "CloseHandle" and arg(0) in Vy.users: Vy.close(arg(0)); r = 1
     elif n == "?quit@QCoreApplication@@SAXXZ": Vy.quits += 1
+    elif n == "?GetInstance@IPI_ExternalInterface@@KAPAV1@XZ": r = Vy.made
+    elif n == "??_FIPI_ExternalInterface@@QAAXXZ": uc.mem_write(arg(0), b"\1" * 0x600); Vy.made = arg(0)
+    elif n == "??0NString@@QAA@PB_W@Z": w32(arg(0), 0x4E53, 0); Vy.texts[arg(0)] = wstr(arg(1)); r = arg(0)
+    elif n.startswith("?NotifyInstall@IPI_QtArbiter"): assert Vy.object(); Vy.removed = (arg(0), Vy.texts[arg(1)], Vy.texts[arg(1) + 8], Vy.state()); r = Vy.answer
     elif n == "CloseHandle":
         f = files.pop(arg(0), None); r = 1
         if f in ("VDP1:", "CPM1:"): unit30.close(f)
@@ -503,7 +510,7 @@ def on_call(_uc, at, _size, _):
     elif n == "CreateThread":
         t = Thread(arg(2), (arg(3),), "thread %d" % len(threads), arg(1)) if False else None
         thumb_threads.extend([hex(arg(2))] if arg(2) & 3 else [])
-        born.append((arg(2), arg(3), arg(1), current)); w32(arg(5), 0x500 + len(born)); r = handle(None); born[-1] += (r,)
+        born.append((arg(2), arg(3), arg(1), current)); w32(arg(5), 0x500 + len(born)); r = handle(None); born[-1] += (r,); events[r] = False
     elif n == "CeSetThreadPriority": r = 1
     elif n == "CeGetIdleTimeEx": r = int(arg(0) <= 2); w32(arg(1), int(now * (.6 if arg(0) == 1 else .25))) if r else None
     elif n == "AddVectoredExceptionHandler": Car.crash = arg(1); r = 1
@@ -933,7 +940,7 @@ def advance(ms):
         while pending: threads.append(Thread(*pending.pop(0), "callback"))
         while born:
             fn, a, reserve, by, h = born.pop(0)
-            t = Thread(fn, (a,), "thread %d" % (100 + len(all_threads)), reserve); threads.append(t); all_threads.append(t)
+            t = Thread(fn, (a,), "thread %d" % (100 + len(all_threads)), reserve); t.handle = h; events.setdefault(h, False); threads.append(t); all_threads.append(t)
         usb_time()
         if Usb.back_at and now >= Usb.back_at: Usb.back_at = 0; attach(); Usb.phone = Usb.phone if Usb.phone.stage == "greeting" else new_phone()
         for x in [x for x in wave_done if x[0] <= now]: wave_done.remove(x); w32(x[1] + 16, u32(x[1] + 16) | 1)
@@ -2457,6 +2464,31 @@ def story_150():
     events[Vy.at["VYLeave-AA"]] = True
     check("VY-CarPlay is opened: this app ends its event loop", until(lambda: Vy.quits == 1, 1000), Vy.quits)
     check("and then the program", close()); check("the driver display is the car's", Plane.whose() == "car")
+
+
+def taken_off(answer):
+    """the user takes the app off the unit, with the live map on the driver display"""
+    p = own_memory("11.207", 0x1A2); Plane.map(); pictures(p, 5); Vy.answer = answer; Vy.object = lambda: Vy.made; Vy.state = Plane.whose
+    check("the live map is on the driver display", Plane.whose() == "ours"); check("not asked for yet", Vy.removed is None)
+    emit("command(int,int)", 27, 1); check("the event loop is ended", until(lambda: Vy.quits == 1, 1000)); emit("command(int,int)", 27, 1); check("once", Vy.quits == 1)
+    check("and the program", close())
+    check("QtArbiter was asked to remove this app and no other, once the driver display was the car's again", Vy.removed == (2, "0x000000E8", "", "car"), Vy.removed)
+    check("the mark is there, for the case that it does not", os.path.exists(os.path.join(DATA, "remove-try")))
+
+
+def story_152():
+    taken_off(0); check("taken", "0x000000E8: taken" in the_log(), the_log()[-600:])
+
+
+def story_153():
+    taken_off(5); check("not taken, and said", "0x000000E8: NOT taken, 5" in the_log(), the_log()[-600:])
+
+
+def story_154():
+    """the unit has not removed the app the last time: the page says so, once"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "remove-try"), "w").close(); start(); place(4); advance(3000)
+    check("said", props["refused"] == 1 and "has not done it" in the_log()); check("once", not os.path.exists(os.path.join(DATA, "remove-try")))
+    check("and the app works as ever, asking for nothing", Vy.removed is None and props["head"] == "Connect your phone", props.get("head"))
 
 
 def story_151():

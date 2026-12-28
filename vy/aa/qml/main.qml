@@ -85,6 +85,9 @@ Item {
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
     signal fullScreenAsked()
+    property int refused: 0                        // 1: the car was asked to take this app off, and has not done it
+    property bool sure: false                      // the question before that is open, on the advanced page
+    onAdvancedChanged: sure = false
     signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution (1280: upright, 720 x 1280), 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi, 16 how transparent the turn card on the live map is, 26 the song below that map
     signal finger(int kind, int id, int x, int y)  // 0 down, 1 up, 2 moved, 3 that was all of a move; 1/10000 of the picture
 
@@ -410,6 +413,7 @@ Item {
                 width: parent.width; height: 60
                 Press { width: 120; height: 60; label: "Back"; onHit: plane.advanced = false }
                 Text { anchors { left: parent.left; leftMargin: 140; verticalCenter: parent.verticalCenter } text: "Advanced"; color: plane.ink; font.pixelSize: 38 }
+                Press { objectName: "remove"; anchors.right: parent.right; width: plane.refused ? 340 : 180; height: 60; label: plane.refused ? "Uninstall: try again" : "Uninstall"; onHit: plane.sure = true }
             }
             Step { objectName: "picturesAhead"; width: parent.width; height: 100; name: "Frames ahead (cable)"; hint: "Fewer: quicker to the touch. More: smoother."; now: plane.picturesAhead; lo: 1; hi: 12; onPicked: plane.command(17, value) }
             Slide { objectName: "voiceVolume"; width: parent.width; height: 100; name: "Voice volume"; hint: "Directions, assistant"; now: plane.voiceVolume; lo: 50; hi: 300; by: 5; onPicked: plane.command(23, value) }
@@ -441,6 +445,22 @@ Item {
                         Text { anchors.centerIn: parent; text: plane.mapWidth > 0 && plane.mapHeight > 0 ? plane.mapWidth + " \u00d7 " + plane.mapHeight : "Tap to enter"; color: plane.mapWidth > 0 && plane.mapHeight > 0 ? plane.ink : plane.soft; font.pixelSize: 26 }
                         MouseArea { anchors.fill: parent; onClicked: sizeKeys.open(plane.mapWidth, plane.mapHeight) }
                     }
+                }
+            }
+        }
+        Rectangle {                                // the question before the app is taken off the car
+            objectName: "question"
+            visible: plane.sure
+            anchors.fill: parent; color: plane.back
+            MouseArea { anchors.fill: parent }
+            Column {
+                anchors.centerIn: parent; width: parent.width - 96; spacing: 48
+                Text { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: plane.ink; font.pixelSize: 30; textFormat: Text.PlainText
+                       text: (plane.refused ? "The car did not do it last time. " : "") + "Uninstall VY-AA and its settings? The app closes. The car's own Android Auto and VY-CarPlay stay." }
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter; spacing: 24
+                    Press { objectName: "keep"; width: 260; strong: true; label: "Keep"; onHit: plane.sure = false }
+                    Press { objectName: "off"; width: 260; label: "Uninstall"; onHit: { plane.sure = false; plane.command(27, 1) } }
                 }
             }
         }
