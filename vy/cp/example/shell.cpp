@@ -172,14 +172,12 @@ public:
     else if (what == 3) carplay_press();
     else if (what == 4) dim_map(v);
     else if (what == 5) dim_way(v);
-    else if (what == 6 && !view_removes) { view_removes = 1; QCoreApplication::quit(); }      /* the rest is at the end of main.cpp */
   }
 
   /* the QML is there: show the window if the unit already gave the app its place */
   void start()
   {
     loaded = true;
-    set("refused", view_refused);
     if (root() && root()->setProperty("under", QVariant(0))) carplay_under();      /* only a page that declares it is made for a picture that lies under it */
     beat = startTimer(10, Qt::CoarseTimer);
     if (!sysui) {                                      /* no way to ask the unit: just show it */

@@ -4,7 +4,7 @@
   python build.py <XX>        builds both programs, then build/VY_v<version>.vbf
   python build.py <XX> pack   only packs what cp/build/pkg and aa/build/pkg hold already
 
-XX: two capital letters, higher than those of any VBF that was installed on part 31667039 before (DG to DJ are taken here).
+XX: two capital letters, higher than those of any VBF that was installed on part 31667039 before (DG to DK are taken here).
 Needs Python 3.9 or later and `pip install ziglang==0.17.1 pillow`."""
 import hashlib
 import importlib.util
@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION, PART = "0.3.0", "31667039"
+VERSION, PART = "0.4.0", "31667039"
 PACKAGES = [os.path.join(HERE, d, "build", "pkg") for d in ("cp", "aa")]
 
 

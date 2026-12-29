@@ -269,6 +269,8 @@ static int of_picture(int rows, int ph, int dh)        /* rows of the plane from
   return rows > 0 ? rows * ph / dh : 0;
 }
 
+static volatile int asked_fps;
+int session_fps(void) { return asked_fps; }
 void session_open(int wireless)
 {
   static aa_config c;
@@ -277,7 +279,9 @@ void session_open(int wireless)
   silent = 0;
   shape(&w, &h, &uw, &uh);
   memset(&c, 0, sizeof c);
-  c.width = w; c.height = h; c.fps = video_plane() ? 30 : g_set.fps;
+  c.width = w; c.height = h; c.fps = video_plane() || (g_set.fps == 60 && share_state() == SHARE_NEW) ? 30 : g_set.fps;      /* 60 only once this unit has shown pictures from shared memory */
+  asked_fps = c.fps;
+  LOG("[session] %d pictures a second are asked for", c.fps);
   c.margin_w = w - uw; c.margin_h = h - uh;
   cx = c.margin_w / 2; cy = c.margin_h / 2;
   c.dpi = g_set.dpi ? g_set.dpi : 160 * uw * g_set.size / (g_set.full_w * 100);

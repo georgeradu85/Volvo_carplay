@@ -28,7 +28,7 @@ import second  # noqa: E402
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
-TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149", "152", "153") else None      # python build.py test: with stand-ins for the map's decoder and surface
+TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
 OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY)
 CERTS = os.path.join(HERE, "build", "host", "certs")
@@ -202,6 +202,7 @@ def call(fn, *args):
 
 # ---- the stand-ins ----
 files, events, next_handle, locks, last_error = {}, {}, 100, {}, 0
+later_gui = []
 props, links, timers, full_asked, drawn, updates, tiles = {}, {}, {}, [], {}, 0, []
 layout = (0, 0, 0, 0, 0, 0, 0)
 resume, clock_ahead = 0x32F300, 0                      # by the car or not is the lowest byte, as seen in a car; how far the clock has run ahead of the ticks, in s
@@ -242,6 +243,7 @@ class Air:                                             # the Wi-Fi network: what
 
 class Decoder:
     comp, cb, state, ports, buffers, inputs, free_out, log, broken, pictures, tallest = 0, 0, 1, {}, {0: [], 1: []}, [], [], [], 0, 0, 4096
+    deaf, sorts = False, True
 
 
 def real(path): return os.path.join(UNIT, *[p for p in path.split("\\") if p])
@@ -296,7 +298,7 @@ VIDEO, unit30 = 0x40000000, None                       # an IHU 3.0: its video m
 def make_30(plane=False, **k):
     """plane: as the unit comes, with its own filters and video plane (graph30.c); otherwise the setting that asks for vdp.c"""
     global unit30
-    if STORY not in ("139", "140", "141", "142", "152", "153"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
+    if STORY not in ("139", "140", "141", "142"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
     missing.add("libomxr_core.dll"); uc.mem_map(VIDEO, second.SIZE)
     if not plane: os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("decoder_30 = 1\r\n")
     unit30 = second.Second(uc.mem_read, uc.mem_write, VIDEO, lambda name: events.__setitem__(Usb.events[name], True), picture, **k)
@@ -346,11 +348,33 @@ class Plane:
         Plane.regs[number] = value
 
 
+class Share:
+    """memory that the graphics read as well (share.c), and what the shader of screen.c makes of it. The shader itself: share_shader.py"""
+    AT, STEP, SIZE = 0x94000000, 0x200000, 0x800000
+    on, wrong, free, pieces, images, textures, test, order, slow, seen, frame = False, False, [0, 1, 2, 3], {}, {}, {}, [], "bgra", 0, [], 7
+
+    def make():
+        assert (arg(0), arg(1)) == (192, 1344), (arg(0), arg(1)); i = Share.free.pop(0); at = Share.AT + i * Share.STEP; p = 0x7B000010 + i; Share.pieces[p] = at; w32(arg(2), 192, 1344, 0, at, at, 0); return p
+    def image():
+        assert (arg(1), arg(2)) == (0, 0x30B0); w, h, kind, at = struct.unpack("<4I", uc.mem_read(arg(3), 16)); assert (w, h, kind) == (192, 1344, 2) and at in Share.pieces.values(); Share.images[at + 1] = at; return at + 1
+    def part(at, w, h): return b"".join(bytes(uc.mem_read(at + y * 768, w)) for y in range(h)), b"".join(bytes(uc.mem_read(at + (896 + y) * 768, w)) for y in range(h // 2))
+    def pixels():
+        w, h, out, limit = arg(2), arg(3), bytearray(), lambda v: max(0, min(255, v))
+        Y, C = Share.part(Share.textures[drawn["bound"]], w, h)
+        for y in reversed(range(h)):
+            for x in range(w):
+                l, u, v = (Y[y * w + x] - 16) * 298, C[y // 2 * w + (x & ~1)] - 128, C[y // 2 * w + (x | 1)] - 128
+                if Share.wrong or Share.order != "bgra": l = 9000
+                out += bytes((limit((l + 409 * v) >> 8), limit((l - 100 * u - 208 * v) >> 8), limit((l + 516 * u) >> 8), 255))
+        uc.mem_write(arg(6), bytes(out)); Share.test.append(drawn["bound"])
+
+
+uc.mem_map(Share.AT, Share.SIZE)
+
+
 class Vy:
     """the named events of shared/handover.h, which VY-CarPlay and VY-AA see both: there for as long as somebody has them"""
-    at, users, quits, texts, removed, answer = {}, {}, 0, {}, None, 0      # removed: what QtArbiter was asked, and how things stood then
-    object = state = lambda: None
-    made = 0                                             # IPILib's one object in the program
+    at, users, quits = {}, {}, 0
 
     @staticmethod
     def open(name, on, make):
@@ -376,7 +400,7 @@ class Vy:
 
 
 def on_call(_uc, at, _size, _):
-    global updates, last_error
+    global updates, last_error, now
     n = names[(at - STUBS) // 4]
     r = 0
     called.add(n)
@@ -473,10 +497,6 @@ def on_call(_uc, at, _size, _):
     elif n == "FlushFileBuffers": files[arg(0)].flush(); r = 1
     elif n == "CloseHandle" and arg(0) in Vy.users: Vy.close(arg(0)); r = 1
     elif n == "?quit@QCoreApplication@@SAXXZ": Vy.quits += 1
-    elif n == "?GetInstance@IPI_ExternalInterface@@KAPAV1@XZ": r = Vy.made
-    elif n == "??_FIPI_ExternalInterface@@QAAXXZ": uc.mem_write(arg(0), b"\1" * 0x600); Vy.made = arg(0)
-    elif n == "??0NString@@QAA@PB_W@Z": w32(arg(0), 0x4E53, 0); Vy.texts[arg(0)] = wstr(arg(1)); r = arg(0)
-    elif n.startswith("?NotifyInstall@IPI_QtArbiter"): assert Vy.object(); Vy.removed = (arg(0), Vy.texts[arg(1)], Vy.texts[arg(1) + 8], Vy.state()); r = Vy.answer
     elif n == "CloseHandle":
         f = files.pop(arg(0), None); r = 1
         if f in ("VDP1:", "CPM1:"): unit30.close(f)
@@ -598,7 +618,7 @@ def on_call(_uc, at, _size, _):
     elif n == "OMX_FreeHandle": Decoder.log.append(("freed", Decoder.state, sum(len(b) for b in Decoder.buffers.values())))
     elif n == "OMX_GetHandle":
         assert cstr(arg(1)) == "OMX.RENESAS.VIDEO.DECODER.H264"
-        c = Decoder.comp = alloc(0x80); Decoder.cb = arg(3); Decoder.state = 1; Decoder.inputs = []; Decoder.free_out = []; Decoder.buffers = {0: [], 1: []}
+        c = Decoder.comp = alloc(0x80); Decoder.cb = arg(3); Decoder.state = 1; Decoder.sorts = True; Decoder.inputs = []; Decoder.free_out = []; Decoder.buffers = {0: [], 1: []}
         Decoder.ports = {0: [0x60, 0, 0, 0, 4, 2, 0x80000] + [0] * 17, 1: [0x60, 0, 1, 1, 6, 4, 1 << 20] + [0] * 17}
         for off, f in ((0x14, "omx.command"), (0x18, "omx.get"), (0x1C, "omx.set"), (0x38, "omx.allocate"), (0x3C, "omx.free"), (0x40, "omx.empty"), (0x44, "omx.fill")): w32(c + off, stub(f))
         w32(arg(0), c)
@@ -616,6 +636,8 @@ def on_call(_uc, at, _size, _):
                 p[:] = struct.unpack("<24I", uc.mem_read(a, 96))
                 if p[2]: p[6] = p[14] * p[15] * 3 // 2
         elif what == 0x7F005000 and n == "omx.set": assert u32(a + 12) == 0
+        elif what == 0x7F004000 and n == "omx.get": assert (u32(a), u32(a + 8)) == (16, 1); w32(a + 12, 1)
+        elif what == 0x7F004000: assert u32(a + 12) == 0; Decoder.sorts = False
     elif n == "omx.allocate":
         port, room = arg(2), arg(4)
         b = alloc(0x4C); data = alloc(room); w32(b, 0x4C, 0, data, room); w32(arg(1), b); Decoder.buffers[port].append(b)
@@ -644,6 +666,7 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?killTimer"): timers[arg(1)][1] = NEVER
     elif n.startswith("?timerId"): r = u32(arg(0))
     elif n.startswith("?update@"): updates += 1
+    elif n.startswith("?activate@"): assert links["came()"][2] == 2, "not queued: it would run on the decoder's thread"; later_gui.append(1)
     elif n.startswith("?exec@"): return pause("exec", NEVER)
     elif n == "?getWidgetAttribute@QIVIBuiltInSystemUI@@QBA?AUSystemUI_LayoutInfo@@XZ": w32(arg(1), *layout); r = arg(1)
     elif n.startswith("?requestFullScreenView"): full_asked.append(now)
@@ -654,7 +677,11 @@ def on_call(_uc, at, _size, _):
     # the driver display's plane, see Plane
     elif n in ("NGFX_CreatePixmapSurface", "NGFX_DeletePixmapSurface", "NGFX_GetSurfaceInfo") or "NPrimarySurface@@" in n or "@NSurface@@" in n or "NUGMAccess@@" in n:
         Plane.map(); Plane.calls.append(n)
-        if n in Plane.fails: r = 0
+        if n == "NGFX_CreatePixmapSurface" and arg(0) == 192: r = Share.make()
+        elif n == "NGFX_DeletePixmapSurface" and arg(0) in Share.pieces: at = Share.pieces.pop(arg(0)); assert at not in Share.images.values(), "memory given back that the graphics have"; Share.free.append((at - Share.AT) // Share.STEP); r = 1
+        elif n.startswith("?GetCurrent3DRender") and arg(0) in Share.pieces: r = Share.pieces[arg(0)]
+        elif n.startswith("?Open@NUGM") and arg(1) in Share.pieces.values(): assert arg(2) == 768 * 1344; w32(arg(3), arg(1)); r = 1
+        elif n in Plane.fails: r = 0
         elif n == "NGFX_CreatePixmapSurface":
             assert (arg(0), arg(1)) == (640, 480); r = alloc(0xF8); a = Plane.free.pop(0); Plane.pieces[r] = a; w32(arg(2), 640, 480, 0, a - Plane.APART, a - Plane.APART, 0)
         elif n == "NGFX_DeletePixmapSurface":
@@ -682,22 +709,36 @@ def on_call(_uc, at, _size, _):
             w32(arg(1), a, lo, 4, (hi + 1) - a, 0x1000, 4 if "VirtualQuery" not in Plane.fails else 2, 0x20000)
             r = 28
     # OpenGL ES
+    elif n == "eglGetCurrentDisplay": r = 0x7A000000 if Share.on else 0
+    elif n == "eglGetProcAddress": r = stub(cstr(arg(0)))
+    elif n == "eglCreateImageKHR": r = Share.image()
+    elif n == "eglDestroyImageKHR": del Share.images[arg(1)]; r = 1
+    elif n == "glEGLImageTargetTexture2DOES": Share.textures[drawn["bound"]] = Share.images[arg(1)]
+    elif n == "glReadPixels": Share.pixels()
+    elif n == "glCheckFramebufferStatus": r = 0x8CD5
+    elif n == "glGenFramebuffers": w32(arg(1), 90)
+    elif n == "glBindFramebuffer": Share.frame = arg(1)
+    elif n == "glDeleteTextures":
+        for i in range(arg(0)): Share.textures.pop(u32(arg(1) + 4 * i), None)
+    elif n == "glShaderSource": s = cstr(u32(arg(2))); Share.order = s.split()[2] if s.startswith("#define BYTES") else Share.order; Share.sources = getattr(Share, "sources", {}); Share.sources[s] = 1
     elif n.startswith("gl"):
         gl_calls[n] = gl_calls.get(n, 0) + 1
         if n in ("glGetShaderiv", "glGetProgramiv"): w32(arg(2), 1)
         elif n == "glGetIntegerv": w32(arg(1), *((0, 0, 768, 1024) if arg(0) == 0x0BA2 else (4,) if arg(0) == 0x0CF5 else (7,)))
         elif n == "glGetVertexAttribiv": w32(arg(2), 0)
         elif n in ("glCreateShader", "glCreateProgram"): r = 5
-        elif n == "glGetUniformLocation": r = {"y": 1, "c": 2, "part": 3, "a": 4, "b": 5, "r": 6}[cstr(arg(1))]
+        elif n == "glGetUniformLocation": r = {"y": 1, "c": 2, "part": 3, "a": 4, "b": 5, "r": 6, "size": 7}[cstr(arg(1))]
         elif n == "glUniform2fv": drawn[("at", arg(0))] = struct.unpack("<2f", uc.mem_read(arg(2), 8))
         elif n in ("glEnable", "glDisable") and arg(0) == 0x0BE2: drawn["blend"] = n == "glEnable"
         elif n == "glBlendFuncSeparate": drawn["mix"] = tuple(arg(i) for i in range(4))
-        elif n == "glGenTextures": w32(arg(1), 11, 12)
+        elif n == "glGenTextures": drawn["names"] = drawn.get("names", 10) + 1; assert arg(0) == 1; w32(arg(1), drawn["names"])
         elif n == "glBindTexture": drawn["bound"] = arg(1)
+        elif n == "glTexImage2D" and not arg(8): pass
         elif n == "glTexImage2D": drawn[drawn["bound"]] = (arg(3), arg(4), arg(6), bytes(uc.mem_read(arg(8), arg(3) * arg(4) * (2 if arg(6) == 0x190A else 1))))
         elif n == "glTexSubImage2D": drawn[drawn["bound"]] = (arg(4), arg(5), arg(6), bytes(uc.mem_read(arg(8), arg(4) * arg(5) * (2 if arg(6) == 0x190A else 1))))
         elif n == "glViewport": drawn["last"] = tuple(arg(i) for i in range(4))
-        elif n == "glDrawArrays": drawn["at"] = drawn["last"]; drawn["mixed"] = drawn.get("mix") if drawn.get("blend") else None
+        elif n == "glDrawArrays" and Share.frame == 90: pass
+        elif n == "glDrawArrays": now += Share.slow; Share.seen.append(Share.textures.get(drawn["bound"])); drawn["at"] = drawn["last"]; drawn["mixed"] = drawn.get("mix") if drawn.get("blend") else None
     # sound: played at the speed of the clock
     elif n == "waveOutOpen": w32(arg(0), 77); f = struct.unpack("<HHI", uc.mem_read(arg(2), 8)); Car.rate, Car.out = f[2], arg(1); Car.log.append(("open", arg(1), f[2])); Car.played.setdefault(arg(1), bytearray())
     elif n in ("waveOutPrepareHeader", "waveInPrepareHeader", "waveOutUnprepareHeader", "waveInUnprepareHeader", "waveInStart", "waveInReset"): pass
@@ -799,6 +840,7 @@ uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=STUBS + 0xEFFF)
 
 # ---- the decoder ----
 def decode():
+    if Decoder.deaf and not Decoder.sorts: [later(u32(Decoder.cb + 4), Decoder.comp, 0, i[3]) for i in Decoder.inputs]; Decoder.inputs.clear(); return      # this one gives nothing out unless it may sort
     while Decoder.inputs and Decoder.free_out:
         parts, end = [], False
         for i, (d, ts, flags, b) in enumerate(Decoder.inputs):
@@ -811,7 +853,7 @@ def decode():
         b, p = Decoder.free_out.pop(0), Decoder.ports[1]
         y, uv = picture(Decoder.pictures, p[12], p[13], p[14], p[15])
         Decoder.pictures += 1
-        uc.mem_write(u32(b + 8), y + uv); w32(b + 0x10, len(y + uv)); w32(b + 0x40, 0x10)
+        uc.mem_write(u32(b + 8), y + uv); w32(b + 0x10, len(y + uv)); w32(b + 0x40, 0x10); w32(b + 0x38, done[0][1] & 0xFFFFFFFF, done[0][1] >> 32)
         later(u32(Decoder.cb + 8), Decoder.comp, 0, b)
 
 
@@ -954,6 +996,7 @@ def advance(ms):
         for i, t in list(timers.items()):
             if t[1] <= now:
                 t[1] = now + t[0]; w32(SCRATCH + 128, i); call(u32(u32(t[2]) + 4 * TIMER_EVENT), t[2], SCRATCH + 128)
+        while later_gui: later_gui.clear(); emit("came()")
         if updates: updates = 0; emit("afterRendering()"); emit("frameSwapped()")
         for f in every: f()
         if ran and any(t.wake <= now or (t.on and t.on()) for t in threads) or born or pending: continue
@@ -1048,7 +1091,7 @@ def start(state=3, new=False, waits=False):
     global layout, gui
     if not new:                                          # the stories are told with turn by turn and roundabouts ours, as before 3.4.11: a unit that has had its new values
         os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "settings.txt"); t = open(f, newline="").read() if os.path.exists(f) else ""
-        if "defaults" not in t: open(f, "w", newline="").write(t + "defaults = 1\r\n")
+        if "defaults" not in t: open(f, "w", newline="").write(t + "defaults = 2\r\n" + ("" if "driver_display_map" in t else "driver_display_map = 3\r\n"))      # and most of them with the live map, as it was before 0.4.0
     layout = (8, 320, 748, 576, 8, 499, 3) if state == 3 else (0, 0, 0, 0, 0, 0, state)
     cmd = alloc(256); wput(cmd, '0x00000004 0x000000e8 "" "" 0:3:1:0:0x0a:2')
     gui = Thread(base + entry, (1, 0, cmd), "GUI"); all_threads.append(gui)
@@ -1357,7 +1400,9 @@ def story_9():
     p = new_phone(); plug(p); check("up", until(lambda: p.stage == "encrypted" and p.services, 20000)); p.open_all(); until(lambda: p.last(1, 0x8008)); p.message(1, 0x8001, pb((1, 1), (2, 0)))
     video(p, 0, config=True)
     for i in range(200): video(p, i + 1); advance(33)
-    check("after six seconds without one: 480 and once more", until(lambda: props["resolution"] == 480 and Usb.phone is not p and Usb.phone.stage == "encrypted", 30000), props["resolution"])
+    check("after six seconds without one: first with the decoder sorting them, in the same session", "with the decoder sorting them" in the_log() and props["resolution"] == 720 and Usb.phone is p, props["resolution"])
+    for i in range(220): video(p, i + 201, config=i % 30 == 0); advance(33)
+    check("after six more: 480 and once more", until(lambda: props["resolution"] == 480 and Usb.phone is not p and Usb.phone.stage == "encrypted", 30000), props["resolution"])
     p = Usb.phone; until(lambda: p.services); check("which the phone is told", dict(unpb(one(p.services[1][1], 4)))[1] == 1)
     p.open_all(); until(lambda: p.last(1, 0x8008)); p.message(1, 0x8001, pb((1, 1), (2, 0))); video(p, 0, config=True)
     for i in range(200): video(p, i + 1); advance(33)
@@ -2098,6 +2143,9 @@ def map_foci(p): return [m[0][1] for c, _, k, m in p.got if (c, k) == (11, 0x800
 def want_map(v=3): d = os.path.join(UNIT, "UH7", "VYAA"); os.makedirs(d, exist_ok=True); open(os.path.join(d, "settings.txt"), "w", newline="").write("driver_display_map = %d\r\n" % v)
 
 
+def no_map(): os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 0\r\n")
+
+
 def display_driver(name): d = os.path.join(UNIT, "Windows"); os.makedirs(d, exist_ok=True); open(os.path.join(d, name), "w").close()
 
 
@@ -2173,7 +2221,7 @@ def story_44():
 
 def story_116():
     """a new 3.0: they are off until asked for, by its display driver"""
-    display_driver("DDI_SGX.dll"); make_30(); start(); place(4); advance(1000)
+    display_driver("DDI_SGX.dll"); make_30(); start(new=True); place(4); advance(1000)
     check("off, and the page knows to warn", (props["map"], props["display"], props["oldUnit"]) == (0, 2, 1), (props["map"], props["display"], props["oldUnit"]))
     p = new_phone(); plug(p); check("a phone hears nothing of them", session(p) and 11 not in p.services, p.stage)
     emit("command(int,int)", 12, 3); advance(300); check("asked for: kept", props["map"] == 3 and "driver_display_map = 3" in open(os.path.join(DATA, "settings.txt")).read())
@@ -2181,7 +2229,7 @@ def story_116():
 
 def story_105():
     """an IHU 3.0 whose user has not asked for the map: the phone is told nothing of it, and the turn is shown as text"""
-    make_30(); start(); place(4); advance(1000); p = new_phone(); plug(p); check("up", session(p))
+    make_30(); no_map(); start(); place(4); advance(1000); p = new_phone(); plug(p); check("up", session(p))
     check("no second display, and the version as before", 11 not in p.services and p.asked == 1 and p.displays.keys() == {0} and (props["map"], props["oldUnit"]) == (0, 1), (p.services.keys(), p.asked, props["map"]))
     p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(1500)
     check("the next turn is shown", Dim.shown and Dim.shown[-1][1][0] == "Left, 350 m", Dim.shown[-1:])
@@ -2388,6 +2436,7 @@ def story_145():
     """turn by turn and roundabouts are the navigation app's own as it comes: on a new unit, and once on one that has its settings from before"""
     start(new=True); place(4); advance(2500)
     check("a new unit: the app's card, the app's picture of a roundabout, the live map standard", (props["turnCard"], props["turnPictures"], props["mapArea"]) == (1, 1, 0), (props["turnCard"], props["turnPictures"], props["mapArea"]))
+    check("the map is off until it is asked for", props["map"] == 0, props["map"]); emit("command(int,int)", 12, 3); advance(300)
     p = new_phone(); plug(p); check("up", session(p)); asked = dict(p.services[9][1])
     check("the phone is asked for 1.6, where it draws its own card, and for pictures of the turns", p.asked == 6 and asked[2] == 1, (p.asked, asked)); unplug(); advance(2500)
 
@@ -2397,8 +2446,8 @@ def story_146():
     os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("map_card = 0\r\nturn_pictures = 0\r\nlive_map_area = 2\r\nvoice_volume = 120\r\n")
     start(new=True); place(4); advance(2500); t = open(os.path.join(DATA, "settings.txt")).read()
     check("set once", (props["turnCard"], props["turnPictures"], props["mapArea"]) == (1, 1, 0) and "the navigation app's own from now on" in the_log(), (props["turnCard"], props["turnPictures"], props["mapArea"]))
-    check("saved, with the mark that it is done, and nothing else touched", all(x in t for x in ("map_card = 1", "turn_pictures = 1", "live_map_area = 0", "defaults = 1", "voice_volume = 120")), t)
-    emit("command(int,int)", 25, 0); advance(1700); t = open(os.path.join(DATA, "settings.txt")).read(); check("ours again, if the user wants it: kept with the mark", "map_card = 0" in t and "defaults = 1" in t, t)
+    check("saved, with the mark that it is done, and nothing else touched", all(x in t for x in ("map_card = 1", "turn_pictures = 1", "live_map_area = 0", "defaults = 2", "voice_volume = 120")), t)
+    emit("command(int,int)", 25, 0); advance(1700); t = open(os.path.join(DATA, "settings.txt")).read(); check("ours again, if the user wants it: kept with the mark", "map_card = 0" in t and "defaults = 2" in t, t)
 
 
 def story_144():
@@ -2466,29 +2515,83 @@ def story_150():
     check("and then the program", close()); check("the driver display is the car's", Plane.whose() == "car")
 
 
-def taken_off(answer):
-    """the user takes the app off the unit, with the live map on the driver display"""
-    p = own_memory("11.207", 0x1A2); Plane.map(); pictures(p, 5); Vy.answer = answer; Vy.object = lambda: Vy.made; Vy.state = Plane.whose
-    check("the live map is on the driver display", Plane.whose() == "ours"); check("not asked for yet", Vy.removed is None)
-    emit("command(int,int)", 27, 1); check("the event loop is ended", until(lambda: Vy.quits == 1, 1000)); emit("command(int,int)", 27, 1); check("once", Vy.quits == 1)
-    check("and the program", close())
-    check("QtArbiter was asked to remove this app and no other, once the driver display was the car's again", Vy.removed == (2, "0x000000E8", "", "car"), Vy.removed)
-    check("the mark is there, for the case that it does not", os.path.exists(os.path.join(DATA, "remove-try")))
+def moving(p, n, ms=33):
+    for i in range(n): video(p, moving.i); moving.i += 1; advance(ms)
+moving.i = 0
+
+
+def shared_now(p):
+    """what is on the screen is in shared memory, and is what the decoder has made"""
+    at = Share.seen[-1]
+    if not at: return False
+    w, h, left = 628, 720, 326; y, uv = picture(Decoder.pictures - 1, *[Decoder.ports[1][i] for i in (12, 13, 14, 15)]); row, rows = Decoder.ports[1][14], Decoder.ports[1][15]
+    want = b"".join(y[i * row + left:i * row + left + w] for i in range(h)), b"".join(uv[i * row + left:i * row + left + w] for i in range(h // 2))
+    return Share.part(at, w, h) == want
 
 
 def story_152():
-    taken_off(0); check("taken", "0x000000E8: taken" in the_log(), the_log()[-600:])
+    """shared memory: tried unseen, used, proven, and from the next connection on 60 pictures a second. All is given back at the end"""
+    Share.on = True; want_map(0); start(); place(4); p = new_phone(); plug(p); check("a session", session(p)); f = p.video_fps() if hasattr(p, "video_fps") else None
+    check("30 a second as long as it is new", "] 30 pictures a second are asked for" in the_log()); moving(p, 45)
+    check("tried with five pictures that nobody sees", len(Share.test) == 5 and len(set(Share.test)) == 4, Share.test); check("in use", "in use from now on" in the_log(), the_log()[-1500:])
+    check("the picture on the screen is right, and in shared memory", shared_now(p)); n = gl_calls["glTexSubImage2D"]; seen = len(Share.seen); moving(p, 110)
+    check("nothing is handed over any more", gl_calls["glTexSubImage2D"] == n); s = Share.seen[seen:]
+    check("each picture is drawn from another piece than the two before", all(len(set(s[i:i + 3])) == 3 for i in range(len(s) - 2)), s[:20])
+    check("proven, and kept", open(os.path.join(DATA, "share.txt")).read() == "g" and not os.path.exists(os.path.join(DATA, "share.try"))); check("the picture is still right", shared_now(p))
+    check("the decoder does not sort", "as soon as they are decoded: 0, it was 1" in the_log()); check("how it goes is in the log", "[speed] a second:" in the_log() and "shared memory" in the_log(), the_log()[-900:])
+    place(3); advance(400); moving(p, 5); check("small, too", Share.seen[-1]); place(4); advance(300)
+    unplug(); advance(2500); p = new_phone(); plug(p); check("the next connection", session(p)); check("60 a second", "] 60 pictures a second are asked for" in the_log()); moving(p, 10, 17); check("goes on", shared_now(p))
+    global gui
+    check("closed", close()); check("all is given back", not Share.images and not Share.pieces and len(Share.free) == 4, (Share.images, Share.pieces))
 
 
 def story_153():
-    taken_off(5); check("not taken, and said", "0x000000E8: NOT taken, 5" in the_log(), the_log()[-600:])
+    """the graphics make something else of shared memory: the old way, 30 a second, and it is not tried again"""
+    Share.on = Share.wrong = True; want_map(0); start(); place(4); p = new_phone(); plug(p); check("a session", session(p)); moving(p, 60)
+    check("found out, unseen", "dots are wrong" in the_log() and not any(Share.seen)); check("given back", not Share.images and not Share.pieces)
+    check("noted, and 30 a second", open(os.path.join(DATA, "share.txt")).read() == "b" and "fps = 30" in open(os.path.join(DATA, "settings.txt")).read()); n = gl_calls["glTexSubImage2D"]; moving(p, 10); check("the pictures go on as before", gl_calls["glTexSubImage2D"] >= n + 18, gl_calls["glTexSubImage2D"] - n)
 
 
 def story_154():
-    """the unit has not removed the app the last time: the page says so, once"""
-    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "remove-try"), "w").close(); start(); place(4); advance(3000)
-    check("said", props["refused"] == 1 and "has not done it" in the_log()); check("once", not os.path.exists(os.path.join(DATA, "remove-try")))
-    check("and the app works as ever, asking for nothing", Vy.removed is None and props["head"] == "Connect your phone", props.get("head"))
+    """two starts have ended while it was new: left alone"""
+    Share.on = True; want_map(0); os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "share.try"), "w").write("2"); start(); place(4); p = new_phone(); plug(p); check("a session", session(p)); moving(p, 50)
+    check("not tried", not Share.test and not any(Share.seen) and "for the second time" in the_log()); check("noted", open(os.path.join(DATA, "share.txt")).read() == "b" and not os.path.exists(os.path.join(DATA, "share.try")))
+
+
+def story_155():
+    """a unit with the settings of 0.3.0, live map and 30 a second: once, no map and 60"""
+    os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "settings.txt"); open(f, "w", newline="").write("fps = 30\r\ndriver_display_map = 3\r\ndefaults = 1\r\nsize = 110\r\n"); start(new=True); place(4); advance(500); s = open(f).read()
+    check("changed, the others as they were", all(x in s for x in ("fps = 60", "driver_display_map = 0", "defaults = 2", "size = 110")), s); check("and so has the page", (props["map"], props["fps"]) == (0, 60), (props["map"], props["fps"]))
+    p = new_phone(); plug(p); check("a session", session(p)); advance(500); check("no map is offered to the phone", 11 not in p.services); emit("command(int,int)", 12, 3); advance(300); check("it can be switched on", props["map"] == 3 and "driver_display_map = 3" in open(f).read())
+
+
+def story_156():
+    """a unit that does not keep up with 60 a second goes back to 30"""
+    Share.on = True; want_map(0); os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "share.txt"), "w").write("g"); start(); place(4); p = new_phone(); plug(p); check("a session", session(p)); check("60 a second at once", "] 60 pictures a second are asked for" in the_log())
+    moving(p, 160, 17); check("no reason yet", "does not keep up" not in the_log()); Share.slow = 130; t = now
+    while now - t < 30000 and "does not keep up" not in the_log():
+        for _ in range(8): video(p, moving.i); moving.i += 1
+        advance(17)
+    check("noticed", "does not keep up" in the_log(), [l for l in the_log().splitlines() if "[speed]" in l][-6:]); check("kept", "fps = 30" in open(os.path.join(DATA, "settings.txt")).read())
+
+
+def story_157():
+    """a decoder that gives nothing out unless it may sort: it is left to do so"""
+    Decoder.deaf = True; want_map(0); start(); place(4); p = new_phone(); plug(p); until(lambda: p.stage == "running" or 3 in p.acks, 8000)
+    for i in range(500):
+        video(p, moving.i, config=i % 30 == 0); moving.i += 1; advance(33)
+        if Decoder.pictures: break
+    check("pictures after all", Decoder.pictures > 0 and "with the decoder sorting them" in the_log(), [l for l in the_log().splitlines() if "[video]" in l][-14:])
+
+
+def story_158():
+    """the logs on a stick, for who has made the folder for them; nothing else goes there"""
+    d = os.path.join(DATA, "logs"); os.makedirs(d, exist_ok=True)
+    for i in range(1, 6): open(os.path.join(d, "view-%04d.log" % i), "w", newline="").write("run %d\r\n" % i * i)
+    a, b = os.path.join(UNIT, "UH1"), os.path.join(UNIT, "UH2", "VYAA-logs"); os.makedirs(a); os.makedirs(b); start(); place(4); advance(12000)
+    check("this run and the three before", sorted(os.listdir(b)) == ["view-%04d.log" % i for i in (3, 4, 5, 6)], os.listdir(b)); same = lambda i: open(os.path.join(b, "view-%04d.log" % i), "rb").read() == open(os.path.join(d, "view-%04d.log" % i), "rb").read()
+    check("whole", all(same(i) for i in (3, 4, 5))); n = os.path.getsize(os.path.join(b, "view-0006.log")); p = new_phone(); plug(p); check("a session", session(p)); advance(12000)
+    t, all_ = open(os.path.join(b, "view-0006.log"), "rb").read(), open(os.path.join(d, "view-0006.log"), "rb").read(); check("this one goes on, without a gap", len(t) > n > 500 and all_.startswith(t), (n, len(t), len(all_))); check("the other stick is left alone", not os.listdir(a))
 
 
 def story_151():

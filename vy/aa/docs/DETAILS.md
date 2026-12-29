@@ -78,7 +78,7 @@ it changes at once.
 The app hands four lines and a picture to the car through the call meant for that, `RequestSetNowPlayingInfo`. The car picks what to show by the source of the
 sound, so with the radio on it probably shows the radio. An **8-inch driver display** shows the text only: there the car leaves out the picture of every app. An IHU 3.0 takes the lines but no picture. In the log, lines with `[dim]` say what was given, whether the car took it, and whose sound it was.
 
-*Settings, Maps on the driver display* is one switch: on, it is the turns and the live map (`driver_display = 2`, `driver_display_map = 3`). On an IHU 3.1 or 3.2 it is on from the start, on a 3.0 off, where it warns first that the hardware is weak for it. What was saved before stays as it was. The still map below is only in the settings file.
+*Settings, Maps on the driver display* is one switch: on, it is the turns and the live map (`driver_display = 2`, `driver_display_map = 3`). It is off until it is asked for (up to VY 0.3.0 it was on from the start on a 3.1 or 3.2; the first start of 0.4.0 switches it off once); on a 3.0 it warns first that the hardware is weak for it. The still map below is only in the settings file.
 
 **The still map** (`driver_display_map` 1 or 2): a small map from the phone takes the place of the cover, as a still every 2.5 seconds. 1: only while the phone does not guide, then the turn's sign is there as before. 2: also during a route, instead of the sign; the turn stays there in words. It is no moving map:
 the car shrinks every picture there to 100 x 100 points and takes them one by one. Android Auto has a second, small screen for driver displays, and the app offers the phone that

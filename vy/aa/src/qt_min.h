@@ -54,6 +54,7 @@ struct QMetaObject {
     ~Connection();
     void *d_ptr;                  /* null when the connection could not be made */
   };
+  static void activate(QObject *sender, const QMetaObject *m, int signal, void **args);      /* gives out a signal, from any thread */
   typedef void (*StaticMetacall)(QObject *, Call, int, void **);
   struct {                        /* Qt 5 layout */
     const QMetaObject *superdata;

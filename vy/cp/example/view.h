@@ -12,7 +12,6 @@ inline void *operator new(unsigned int, void *p) { return p; }
 extern const QMetaObject *const qobject_meta_import __asm__("__imp_?staticMetaObject@QObject@@2UQMetaObject@@B");
 
 /* main.cpp */
-extern int view_removes, view_refused;               /* the user wants the app off the unit, see shared/removal.h; and the last time the unit has not done it */
 int view_told_to_leave(void);                         /* VY-AA has been opened: see shared/handover.h */
 
 /* shell.cpp */

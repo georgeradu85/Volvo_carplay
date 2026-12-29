@@ -1,7 +1,7 @@
 /* video.c - the unit's own H.264 decoder (Renesas OpenMAX IL, libomxr_core.dll), used the way the unit's DecoderFilterH264.dll
  * uses it, and the pictures it makes, of which only the part inside the phone's margins is kept.
  *
- *   core -> queue -> [decoder thread] -> OMX -> [picture thread]: copy -> one of three pictures -> the drawing thread
+ *   core -> queue -> [decoder thread] -> OMX -> [picture thread]: copy -> one of three pictures, or of share.c's four -> the drawing thread
  * An IHU 3.0 has no such library. There the unit's own filters make the picture and put it on the unit's video plane (graph30.c):
  * no picture comes back here, and the window is left see-through. Only with the setting decoder_30 = 1 do the pictures come from
  * vdp.c instead, on the decoder thread, and end in the same place as those of OMX; never by itself, as a decoder that fails there
@@ -12,7 +12,7 @@
 #include "graph30.h"
 
 enum { STATE_LOADED = 1, STATE_IDLE = 2, STATE_RUN = 3, CMD_STATE = 0 };
-enum { P_VIDEO_INIT = 0x01000004, P_PORT = 0x02000001, P_FORMAT = 0x06000001, P_STORE_UNIT = 0x7F005000 };
+enum { P_VIDEO_INIT = 0x01000004, P_PORT = 0x02000001, P_FORMAT = 0x06000001, P_STORE_UNIT = 0x7F005000, P_REORDER = 0x7F004000 };
 enum { FLAG_EOS = 1, FLAG_END_OF_FRAME = 0x10, NV12 = 0x15, TRY_LATER = (int)0x80001011 };
 
 typedef struct {                                       /* OMX_BUFFERHEADERTYPE */
@@ -43,7 +43,17 @@ static struct { u8 *p; u32 n, cap, ts; int config; } slot[SLOTS];
 static u32 slot_in, slot_out, slots_full;
 
 /* ---- the pictures ---- */
-static u8 *picture[3];
+enum { OWN = 3 };                                      /* pictures from this number on are share.c's */
+static u8 *picture[OWN + SHARE_PICTURES];
+static int sharing, writing, before = -1;              /* before: on the screen until the one that is showing came; the graphics may still be reading it */
+static u32 arrived[OWN + SHARE_PICTURES];              /* when the phone's picture came */
+static struct { u32 ts, at; } came_at[64];
+static u32 came_n;
+static struct { u32 n, sum, most, drawn, drawn_sum, drawn_most, came; } delay;      /* since the last line in the log. Under lk */
+static volatile u32 drawing_since;
+static volatile int want_whole;                        /* the phone is to be asked for a whole picture */
+void (*video_came)(void);
+static int sorted, can_sort;                           /* sorted: the decoder is left to sort the pictures, as it does by itself */
 static u32 picture_room;
 static int pic_w, pic_h, newest = -1, showing = -1, is_fresh, picture_mode;
 static volatile int taking;                            /* the picture thread has a buffer of the decoder in its hands */
@@ -56,6 +66,7 @@ void video_push(const u8 *p, u32 n, u32 ts, int config)
     lock_out(&lk);
     return;
   }
+  if (!config) { came_at[came_n % 64].ts = ts; came_at[came_n++ % 64].at = GetTickCount(); delay.came++; }
   u32 i = slot_in % SLOTS;
   if (slot[i].cap < n) {
     u32 cap = (n + 65536) & ~65535u;
@@ -230,6 +241,16 @@ static int open_decoder(int w, int h)
   e = dec->get(dec, P_STORE_UNIT, unit);
   if (!e) { unit[3] = 0; e = dec->set(dec, P_STORE_UNIT, unit); }
   LOGD("[video] whole pictures at a time: %x", e);
+  /* It puts the pictures in order, for streams that need it, and for that keeps each until the next one has come. A phone's come in order: it encodes
+   * them live. nis057489 found this in CarPlay Core, where it runs in a car. */
+  can_sort = 0;
+  if (!sorted) {
+    u32 order[4] = { 16, 0, first_port + 1, 0 }, was = 9;
+    e = dec->get(dec, P_REORDER, order);
+    if (!e) { was = order[3]; order[3] = 0; e = dec->set(dec, P_REORDER, order); }
+    can_sort = !e;
+    LOG("[video] pictures are given out as soon as they are decoded: %x, it was %u", e, was);
+  }
   for (u32 i = 0; i < 2; i++) { port[i][0] = 0x60; port[i][2] = first_port + i; TRY("port settings read back", dec->get(dec, P_PORT, port[i])); show_port("now", port[i]); }
   if (port[0][4] > MOST || port[1][4] > MOST || !port[0][4] || !port[1][4]) { LOGE("[video] a number of buffers that cannot be"); return 0; }
 
@@ -355,6 +376,33 @@ static int collect_other(int patient);
 
 void video_mark(void) { marked = 0; mark(1); }         /* the graph's thread: the filters are about to be made anew. The decoder's thread takes the mark off again */
 
+/* ---- how it goes: one line every five seconds in which pictures came. At 60 a second it goes back to 30 if the unit does not keep up ---- */
+enum { SPEED_MS = 5000, LATE_MS = 120, LATE_TIMES = 3 };
+static void speed(void)
+{
+  static u32 from, decoded, drawn;
+  static int late;
+  u32 now_ = GetTickCount(), t = now_ - from;
+  if (from && t < SPEED_MS) return;
+  lock_in(&lk);
+  __typeof__(delay) d = delay;
+  memset(&delay, 0, sizeof delay);
+  lock_out(&lk);
+  if (from && t < 2 * SPEED_MS && d.came && d.n) {
+    u32 on_screen = d.drawn ? d.drawn_sum / d.drawn : 0;
+    LOG("[speed] a second: %u came, %u decoded, %u drawn; ms after it came: decoded %u, at most %u, drawn %u, at most %u; %s", d.came * 1000 / t, (video_pictures - decoded) * 1000 / t, (screen_drawn - drawn) * 1000 / t,
+        d.sum / d.n, d.most, on_screen, d.drawn_most, sharing ? "shared memory" : "copied twice");
+    /* not by how many come: a phone waits for our answers, and sends fewer to a unit that is slow */
+    late = g_set.fps == 60 && session_fps() == 60 && d.came * 1000 / t >= 10 && d.drawn && on_screen > LATE_MS ? late + 1 : 0;
+    if (late >= LATE_TIMES) {
+      late = 0; g_set.fps = 30;
+      LOGE("[speed] this unit does not keep up with 60 pictures a second: 30 from the next connection on");
+      settings_save();
+    }
+  }
+  from = now_ | 1; decoded = video_pictures; drawn = screen_drawn;
+}
+
 /* ---- the thread that feeds the decoder ---- */
 static DWORD decoder(void *unused)
 {
@@ -369,6 +417,8 @@ static DWORD decoder(void *unused)
     int late = other && fed > given && GetTickCount() - gave_at < 500;     /* the phone sends nothing while nothing moves: the last picture must not stay inside */
     WaitForSingleObject(work, late ? 10 : 250);
     if (late && seen == asked) collect_other(0);
+    if (want_whole) { want_whole = 0; if (wanted) session_video_again(); }
+    speed();
     if (seen != asked) {
       seen = asked;
       shut();
@@ -377,7 +427,7 @@ static DWORD decoder(void *unused)
       if (!hold) mark(0);
       config_n = config_all = 0; open = 0; bad = 0; tries = 0;
       lock_in(&lk);
-      if (!wanted) { newest = showing = -1; slot_out = slot_in; }
+      if (!wanted) { newest = showing = before = -1; slot_out = slot_in; }
       lock_out(&lk);
       ui_video_bad(0);
     }
@@ -399,6 +449,11 @@ static DWORD decoder(void *unused)
     if (open > 0 && !plane && marked && video_pictures - pictures >= 30 && GetTickCount() - opened > 5000) mark(0);
     if (open > 0 && !plane && fed >= 10 && video_pictures == pictures && GetTickCount() - opened > 6000) {
       LOGE("[video] %u pictures went in and none has come out", fed);
+      if (can_sort) {                                  /* perhaps it is that */
+        LOG("[video] once more, with the decoder sorting them as it does by itself");
+        sorted = 1; shut(); open = 0; bad = 0; config_n = config_all; session_video_again();
+        continue;
+      }
       open = -1; ui_video_bad(1); shut(); mark(0); session_smaller();
     }
     while (wanted && seen == asked) {
@@ -446,13 +501,16 @@ static DWORD decoder(void *unused)
 }
 
 /* ---- the thread that takes the pictures ---- */
-static void keep_from(const u8 *y, const u8 *uv, u32 row, void *(*copy)(void *, const void *, size_t))
+static void keep_from(const u8 *y, const u8 *uv, u32 row, void *(*copy)(void *, const void *, size_t), u32 at)      /* at: when it came, 0: not known */
 {
   u32 w = (u32)now.cw, h = (u32)now.ch, t = GetTickCount(), need;
   static u32 slow, most, sum, count;
   int to;
   need = w * h * 3 / 2;
-  if (picture_room < need) {
+  lock_in(&lk);
+  int shared = writing = sharing && w <= SHARE_ROW && h <= SHARE_ROWS;
+  lock_out(&lk);
+  if (!shared && picture_room < need) {
     u8 *next_pic[3] = { 0, 0, 0 };
     int ok = 1;
     for (int i = 0; i < 3; i++) {
@@ -465,22 +523,31 @@ static void keep_from(const u8 *y, const u8 *uv, u32 row, void *(*copy)(void *, 
       return;
     }
     lock_in(&lk);
-    newest = showing = -1;
+    if (newest < OWN) newest = -1;
+    if (showing < OWN) showing = -1;
+    if (before < OWN) before = -1;
     for (int i = 0; i < 3; i++) picture[i] = next_pic[i];     /* the old ones are left: one may be on its way to the screen */
     picture_room = need;
     lock_out(&lk);
   }
   lock_in(&lk);
-  for (to = 0; to == newest || to == showing; to++) ;
+  if (shared) for (to = OWN; to == newest || to == showing || to == before; to++) ;
+  else for (to = 0; to == newest || to == showing; to++) ;
   lock_out(&lk);
   y += row * (u32)now.y + (u32)now.x; uv += row * (u32)(now.y / 2) + (u32)now.x;
-  u8 *o = picture[to];
-  for (u32 i = 0; i < h; i++, y += row, o += w) copy(o, y, w);
-  for (u32 i = 0; i < h / 2; i++, uv += row, o += w) copy(o, uv, w);
+  u8 *o = shared ? share_memory(to - OWN) : picture[to];
+  u32 o_row = shared ? SHARE_ROW : w;
+  for (u32 i = 0; i < h; i++, y += row, o += o_row) copy(o, y, w);
+  if (shared) o = share_memory(to - OWN) + SHARE_ROWS * SHARE_ROW;
+  for (u32 i = 0; i < h / 2; i++, uv += row, o += o_row) copy(o, uv, w);
+  if (shared) { __sync_synchronize(); (void)*(volatile u8 *)(o - o_row); }      /* all of it has arrived there before the graphics look */
   lock_in(&lk);
-  pic_w = (int)w; pic_h = (int)h; newest = to; is_fresh = 1;
+  writing = 0;
+  if (!shared || sharing) { pic_w = (int)w; pic_h = (int)h; newest = to; is_fresh = 1; arrived[to] = at; }
+  if (at) { u32 d = GetTickCount() - at; delay.n++; delay.sum += d; if (d > delay.most) delay.most = d; }
   lock_out(&lk);
   video_pictures++;
+  if (video_came) video_came();
   t = GetTickCount() - t;
   if (t > most) most = t;
   sum += t;
@@ -488,8 +555,18 @@ static void keep_from(const u8 *y, const u8 *uv, u32 row, void *(*copy)(void *, 
   if (++count == 300) { LOGD("[video] taking a picture over: %u ms on average, %u at most, %u of 300 over 15 ms", sum / 300, most, slow); count = sum = most = slow = 0; }
 }
 
+static u32 when_came(const omx_buffer *b)              /* the decoder gives each picture the time that it had: see give() */
+{
+  u32 r = 0;
+  lock_in(&lk);
+  for (u32 i = 0; i < 64 && i < came_n; i++) if ((u32)((u64)came_at[i].ts * 1000u) == b->time_lo) r = came_at[i].at ? came_at[i].at : 1;
+  lock_out(&lk);
+  return r;
+}
+
 static void keep(const omx_buffer *b)
 {
+  u32 when = when_came(b);
   const u32 *p = port[1];
   u32 row = p[14], rows = p[15] ? p[15] : p[13];
   if (!row) row = (u32)((now.w + 31) & ~31);
@@ -501,10 +578,11 @@ static void keep(const omx_buffer *b)
   if (b->room && (b->offset > b->room || need > (u64)(b->room - b->offset))) { LOGE("[video] a picture smaller than it should be: %u bytes, row %u, rows %u", b->room, row, rows); return; }
   /* Whether this memory is cached is not known, and the two ways differ by much if it is not: each has every other of the first pictures, and the faster one the rest */
   static u32 n, took_by[2];
-  static int way;
+  static int way, shared;
+  if (shared != sharing) { shared = sharing; n = took_by[0] = took_by[1] = 0; }      /* other memory to write to */
   int w = n < 120 ? (int)(n & 1) : way;
   u32 t = GetTickCount();
-  keep_from(b->data + b->offset, b->data + b->offset + row * rows, row, w && row <= 2048 ? vdp_copy : copy_fast);
+  keep_from(b->data + b->offset, b->data + b->offset + row * rows, row, w && row <= 2048 ? vdp_copy : copy_fast, when);
   if (n >= 120) return;
   took_by[w] += GetTickCount() - t;
   if (++n == 120) { way = took_by[1] < took_by[0]; LOG("[video] 60 pictures were taken over in %u ms by the unit's memcpy and in %u ms in blocks: %s from now on", took_by[0], took_by[1], way ? "in blocks" : "memcpy"); }
@@ -521,7 +599,7 @@ static int collect_other(int patient)
     if (!r) { if (!patient || given >= fed + 1 || ++i > 2) return 1; Sleep(3); continue; }
     if (!ready_told) { ready_told = 1; LOG("[video] the first picture has come out, brightness of its middle %u", y[row * (u32)(now.h / 2) + (u32)now.w / 2]); }
     broken = 0; given++;
-    keep_from(y, uv, row, vdp_copy);
+    keep_from(y, uv, row, vdp_copy, 0);
   }
 }
 static int give_other(const u8 *a, u32 an, const u8 *b, u32 bn)
@@ -565,14 +643,46 @@ static DWORD taker(void *unused)
   return 0;
 }
 
-const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh)
+const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh, int *shared)
 {
   const u8 *r = 0;
   if (!work) return 0;
   lock_in(&lk);
-  if (newest >= 0) { *fresh = is_fresh || showing != newest; is_fresh = 0; showing = newest; r = picture[newest]; *w = pic_w; *h = pic_h; *uv = r + pic_w * pic_h; }
+  if (newest >= 0) {
+    *fresh = is_fresh || showing != newest; is_fresh = 0;
+    if (showing != newest) { before = showing; showing = newest; }
+    *w = pic_w; *h = pic_h; *shared = newest - OWN;
+    if (newest >= OWN) { r = share_memory(newest - OWN); *uv = r + SHARE_ROWS * SHARE_ROW; }
+    else { r = picture[newest]; *uv = r + pic_w * pic_h; *shared = -1; }
+    if (*fresh) drawing_since = arrived[newest];
+  }
   lock_out(&lk);
   return r;
+}
+void video_drawn(void)
+{
+  if (!drawing_since) return;
+  lock_in(&lk);
+  u32 d = GetTickCount() - drawing_since;
+  if (d < 2000) {                                      /* longer: it had come before the app was on the screen again */
+    delay.drawn++; delay.drawn_sum += d;
+    if (d > delay.drawn_most) delay.drawn_most = d;
+  }
+  drawing_since = 0;
+  lock_out(&lk);
+}
+void video_share(int on)
+{
+  if (!work) return;
+  lock_in(&lk);
+  sharing = on;
+  if (!on) {
+    if (newest >= OWN) { newest = -1; want_whole = 1; }
+    if (showing >= OWN) showing = -1;
+    if (before >= OWN) before = -1;
+  }
+  lock_out(&lk);
+  if (!on) { for (int i = 0; i < 100 && writing; i++) Sleep(2); SetEvent(work); }
 }
 
 int video_brightest(int from, int to)
@@ -580,7 +690,11 @@ int video_brightest(int from, int to)
   int most = -1;
   if (!work) return -1;
   lock_in(&lk);
-  if (newest >= 0 && from >= 0 && to <= pic_h) for (int y = from; y < to; y += 6) for (int x = 3; x < pic_w; x += 6) { int l = picture[newest][y * pic_w + x]; if (l > most) most = l; }
+  if (newest >= 0 && from >= 0 && to <= pic_h) {
+    const u8 *p = newest >= OWN ? share_memory(newest - OWN) : picture[newest];
+    int row = newest >= OWN ? SHARE_ROW : pic_w;
+    for (int y = from; y < to; y += 6) for (int x = 3; x < pic_w; x += 6) { int l = p[y * row + x]; if (l > most) most = l; }
+  }
   lock_out(&lk);
   return most;
 }

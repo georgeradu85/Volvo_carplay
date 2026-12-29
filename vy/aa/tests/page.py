@@ -143,10 +143,6 @@ tap(*find("Save", _keys)); check("Save sends the width and the height", commands
 root.setProperty("mapWidth", 2400); root.setProperty("mapHeight", 700); check("and the field shows it", find("2400 \u00d7 700") is not None)
 tap(*find("2400 \u00d7 700")); check("opened again it begins with what is there", typed() == ("2400", "700", 1)); commands.clear(); tap(*find("Cancel", _keys)); check("Cancel sends nothing", not commands and not _keys.isVisible())
 check("the advanced screen fits", low() <= 56 + 856, low()); shot("2-advanced")
-part = lambda n: root.findChild(QObject, n)
-commands.clear(); tap(*find("Uninstall")); check("Uninstall asks first", part("question").isVisible() and not commands, commands); shot("2-uninstall")
-tap(*find("Keep")); check("Keep: nothing is done", not part("question").isVisible() and not commands, commands)
-root.setProperty("sure", True); part("off").hit.emit(); check("Uninstall is told to the program", commands == [(27, 1)] and not part("question").isVisible(), commands); commands.clear()
 root.setProperty("mapArea", 0); root.setProperty("mapWidth", 0); root.setProperty("mapHeight", 0)
 tap(*find("Back")); check("back closes the advanced screen", root.property("advanced") is False)
 

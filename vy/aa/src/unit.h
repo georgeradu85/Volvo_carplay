@@ -125,6 +125,7 @@ int session_voice(void);                               /* see aa_voice */
 void session_touch_tick(void);                          /* now and then: fingers that went are told */
 void session_touch(int kind, int id, int x, int y);    /* kind 0 down, 1 up, 2 moved, 3: that was all of a move; x, y within the picture on the screen, in 1/10000 */
 void session_show(void);
+int session_fps(void);                                 /* pictures a second that the phone was asked for */
 void session_video_again(void);
 int  car_small_display(void);                           /* 1: the car says it has the 8-inch one, which shows no picture of an app. Never on an IHU 3.0 */
 int  car_display_view(void);                            /* what the car's menu has the driver display show, 0 to 2, -1 not known. 2 is taken for the map: by the order of the menu, not proven */
@@ -177,7 +178,22 @@ void video_check(void);                                /* at the start: did the 
 void video_dare(void);                                 /* until the user wants it all the same */
 extern volatile unsigned video_pictures;               /* how many have been decoded */
 /* the newest picture: planes of w x h bytes and w/2 x h/2 pairs; 0: none. Drawing thread only; it stays valid until the next call. */
-const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh);
+const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh, int *shared);      /* shared: which picture of share.c it is, or -1: it lies closely packed */
+void video_drawn(void);                                /* the one just taken has been drawn */
+extern void (*video_came)(void);                       /* a new picture is there: called on the decoder's side, so only pass a signal on */
+void video_share(int on);                              /* 1: pictures go to share.c's memory from now on. 0: no more, and none is being written there when this comes back */
+
+/* ---- share.c ---- */
+enum { SHARE_PICTURES = 4, SHARE_ROW = 768, SHARE_ROWS = 896, SHARE_ALL = SHARE_ROWS * 3 / 2 };      /* the colours lie behind the brightness */
+enum { SHARE_NEW, SHARE_GOOD, SHARE_BAD };
+void share_check(void);
+int share_state(void);
+void share_found(int good);                            /* kept for all later starts */
+int share_open(void);
+void share_close(void);
+void *share_image(int i);
+u8 *share_memory(int i);
+void screen_end(void);                                 /* the app ends, and nothing is drawn any more */
 int picture_whole(const u8 *p, u32 n);                 /* cluster.c. 1: its first slice belongs to a picture that needs no other */
 
 /* ---- screen.c ---- */

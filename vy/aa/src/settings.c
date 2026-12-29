@@ -1,7 +1,7 @@
 /* settings.c - data\settings.txt: lines "name = value". The same file on a USB stick, in the folder AAProdigy, is taken over. */
 #include "unit.h"
 
-settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0, 1, 20, 140, 0, 0, 0, 1, -1, -1, -1, 0, 0, 175, 0, 0, 3, 0 };
+settings g_set = { 720, 60, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0, 1, 20, 140, 0, 0, 0, 1, -1, -1, -1, 0, 0, 175, 0, 0, 3, 0 };
 static const struct { const char *name; int *at, from, to; } all[] = {
   { "map_song", &g_set.map_song, 0, 1 },
   { "resolution", &g_set.resolution, 480, 1080 }, { "fps", &g_set.fps, 30, 60 }, { "size", &g_set.size, 60, 180 }, { "microphone", &g_set.mic, 0, 1 },
@@ -75,13 +75,19 @@ void settings_load(void)
   char *t = ihu_file_exists(w) ? ihu_read_file(w, &n) : 0;
   int had = t != 0;
   if (t) { settings_text(t, n); ihu_free(t); }
-  if (g_set.map < 0) g_set.map = g_set.display == 2 && !ihu30() ? MAP_LIVE : 0;
+  if (g_set.map < 0) g_set.map = 0;                    /* a second video beside the picture: only for who asks for it */
+  int came_with = g_set.defaults;
   if (g_set.defaults < 1) {                            /* once, on a unit that has its settings from before as on a new one: the file keeps every value, so another value "as it comes"
                                                           would reach nobody. The navigation apps' own turn by turn is right now, so it is theirs: their card on the live map,
                                                           their picture of a roundabout, and the live map as the car's own theme shows it */
     g_set.map_card = 1; g_set.turn_pictures = 1; g_set.live_area = 0; g_set.live_edge_x = g_set.live_edge_top = g_set.live_edge_y = -1;
     g_set.defaults = 1;
     LOG("[settings] turn by turn and roundabouts are the navigation app's own from now on, the live map standard: set once, and to be changed on the Advanced screen");
+    if (had) settings_save();
+  }
+  if (came_with < 2) {                                 /* once: 0.3.0 and before had the live map on and asked for 30 pictures a second by themselves, and were slow in a car */
+    g_set.defaults = 2; g_set.map = 0; g_set.fps = 60;
+    LOG("[settings] maps on the driver display are off until they are asked for, and 60 pictures a second are wanted: set once");
     if (had) settings_save();
   }
 }

@@ -20,6 +20,7 @@
 ?customEvent@QObject@@MAAXPAVQEvent@@@Z
 ?connectNotify@QObject@@MAAXABVQMetaMethod@@@Z
 ?disconnectNotify@QObject@@MAAXABVQMetaMethod@@@Z
+?activate@QMetaObject@@SAXPAVQObject@@PBU1@HPAPAX@Z
 ?connect@QObject@@SA?AVConnection@QMetaObject@@PBV1@PBD01W4ConnectionType@Qt@@@Z
 ??1Connection@QMetaObject@@QAA@XZ
 ?startTimer@QObject@@QAAHHW4TimerType@Qt@@@Z

@@ -4,7 +4,7 @@
  * From Homebrew (SPAppstore), view/shell.cpp, where it runs on a car. The sequence follows sls13n's sensus-sdk.
  *
  * Built with ihu/toolchain.py and no Qt headers, so the object that receives Qt signals has its
- * meta-object written out by hand below (what moc would generate for a class with seven slots). */
+ * meta-object written out by hand below (what moc would generate for a class with a signal and eight slots). */
 #include "view.h"
 #include "graph30.h"
 extern "C" int clusterout_held(void);
@@ -14,43 +14,47 @@ extern "C" void clusterout_dare(void);                  /* clusterout.c */
 /* ---- meta-object of AutoShell ------------------------------------------------ */
 
 static const struct {
-  QByteArrayData data[9];
-  char chars[65];
+  QByteArrayData data[11];
+  char chars[80];
 } shell_strings = {
   { /* offset = where the text starts, counted from its own entry */
-    { -1, 9, 0, 9 * 16 - 0 * 16 + 0 },      /* 0 "AutoShell" */
-    { -1, 6, 0, 9 * 16 - 1 * 16 + 10 },      /* 1 "onWill" */
-    { -1, 0, 0, 9 * 16 - 2 * 16 + 17 },      /* 2 "" */
-    { -1, 5, 0, 9 * 16 - 3 * 16 + 18 },      /* 3 "onDid" */
-    { -1, 7, 0, 9 * 16 - 4 * 16 + 24 },      /* 4 "onFrame" */
-    { -1, 6, 0, 9 * 16 - 5 * 16 + 32 },      /* 5 "onFull" */
-    { -1, 9, 0, 9 * 16 - 6 * 16 + 39 },      /* 6 "onCommand" */
-    { -1, 7, 0, 9 * 16 - 7 * 16 + 49 },      /* 7 "onTouch" */
-    { -1, 6, 0, 9 * 16 - 8 * 16 + 57 },      /* 8 "onDraw" */
+    { -1, 9, 0, 11 * 16 - 0 * 16 + 0 },      /* 0 "AutoShell" */
+    { -1, 4, 0, 11 * 16 - 1 * 16 + 10 },      /* 1 "came" */
+    { -1, 0, 0, 11 * 16 - 2 * 16 + 15 },      /* 2 "" */
+    { -1, 6, 0, 11 * 16 - 3 * 16 + 16 },      /* 3 "onWill" */
+    { -1, 5, 0, 11 * 16 - 4 * 16 + 23 },      /* 4 "onDid" */
+    { -1, 7, 0, 11 * 16 - 5 * 16 + 29 },      /* 5 "onFrame" */
+    { -1, 6, 0, 11 * 16 - 6 * 16 + 37 },      /* 6 "onFull" */
+    { -1, 9, 0, 11 * 16 - 7 * 16 + 44 },      /* 7 "onCommand" */
+    { -1, 7, 0, 11 * 16 - 8 * 16 + 54 },      /* 8 "onTouch" */
+    { -1, 6, 0, 11 * 16 - 9 * 16 + 62 },      /* 9 "onDraw" */
+    { -1, 9, 0, 11 * 16 - 10 * 16 + 69 },      /* 10 "onPicture" */
   },
-  "AutoShell\0onWill\0\0onDid\0onFrame\0onFull\0onCommand\0onTouch\0onDraw\0"
+  "AutoShell\0came\0\0onWill\0onDid\0onFrame\0onFull\0onCommand\0onTouch\0onDraw\0onPicture\0"
 };
 
 static const unsigned shell_data[] = {
   7,        /* revision */
   0,        /* class name */
   0, 0,     /* class info */
-  7, 14,    /* methods: count, offset */
+  9, 14,    /* methods: count, offset */
   0, 0,     /* properties */
   0, 0,     /* enums */
   0, 0,     /* constructors */
   0,        /* flags */
-  0,        /* signal count */
-  /* slots: name, argc, parameters, tag, flags (public slot) */
-  1, 0, 49, 2, 0x0a,
-  3, 0, 50, 2, 0x0a,
-  4, 0, 51, 2, 0x0a,
-  5, 0, 52, 2, 0x0a,
-  6, 0, 53, 2, 0x0a,
-  7, 0, 54, 2, 0x0a,
-  8, 0, 55, 2, 0x0a,
+  1,        /* signal count */
+  /* the signal, then the slots: name, argc, parameters, tag, flags (public) */
+  1, 0, 59, 2, 0x06,
+  3, 0, 60, 2, 0x0a,
+  4, 0, 61, 2, 0x0a,
+  5, 0, 62, 2, 0x0a,
+  6, 0, 63, 2, 0x0a,
+  7, 0, 64, 2, 0x0a,
+  8, 0, 65, 2, 0x0a,
+  9, 0, 66, 2, 0x0a,
+  10, 0, 67, 2, 0x0a,
   /* parameters: return type only (QMetaType::Void) */
-  43, 43, 43, 43, 43, 43, 43,
+  43, 43, 43, 43, 43, 43, 43, 43, 43,
   0
 };
 
@@ -115,8 +119,8 @@ public:
     id = QObject::qt_metacall(c, id, a);
     if (id < 0) return id;
     if (c == QMetaObject::InvokeMetaMethod) {
-      if (id < 7) shell_static_metacall(this, c, id, a);
-      id -= 7;
+      if (id < 9) shell_static_metacall(this, c, id, a);
+      id -= 9;
     }
     return id;
   }
@@ -173,7 +177,6 @@ public:
     if (last.layoutState == 3) done = true;
     switch (what) {
     case 1: usb_retry(); return;
-    case 27: if (!view_removes) { view_removes = 1; QCoreApplication::quit(); } return;      /* the rest is at the end of main.cpp */
     case 2: session_show(); return;
     case 3:                                            /* 1280: upright, 720 x 1280 */
       if (v == 1280 && ihu30()) return;
@@ -250,7 +253,6 @@ public:
   {
     loaded = true;
     showSettings();
-    set("refused", view_refused);
     beat = startTimer(20, Qt::CoarseTimer);
     if (!sysui) {                                      /* no way to ask the unit: just show it */
       last.x = 10; last.y = 56; last.width = 748; last.height = 856; last.layoutState = 4;
@@ -319,6 +321,8 @@ public:
     plane();
   }
 
+  void onPicture();
+
   /* An IHU 3.0: the picture lies on the unit's own video plane, under this window. It is taken away before the HMI changes anything,
    * and put back when the place is the app's again. On other units this only notes the place. */
   void plane()
@@ -346,10 +350,11 @@ protected:
   }
 
 private:
-  /* fifty times a second: a new picture of the phone is reason to draw the window again */
+  void redraw() { if (allowed && shown == 1 && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); } }
+  /* fifty times a second. The phone's pictures do not wait for it: see onPicture */
   void onBeat()
   {
-    if (allowed && shown == 1 && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); }
+    redraw();
     session_touch_tick();
     words_beat();
     if (beats % 10 == 0) news();
@@ -497,14 +502,22 @@ static void shell_static_metacall(QObject *o, QMetaObject::Call c, int id, void 
 {
   AutoShell *s = static_cast<AutoShell *>(o);
   if (c != QMetaObject::InvokeMetaMethod) return;
-  if (id == 0) s->onWill();
-  else if (id == 1) s->onDid();
-  else if (id == 2) s->onFrame();
-  else if (id == 3) s->onFull();
-  else if (id == 4) s->onCommand(a);
-  else if (id == 5) s->onTouch(a);
-  else if (id == 6) screen_draw();                     /* on Qt's drawing thread: touches nothing of the object */
+  if (id == 0) QMetaObject::activate(o, &shell_meta, 0, 0);
+  else if (id == 1) s->onWill();
+  else if (id == 2) s->onDid();
+  else if (id == 3) s->onFrame();
+  else if (id == 4) s->onFull();
+  else if (id == 5) s->onCommand(a);
+  else if (id == 6) s->onTouch(a);
+  else if (id == 7) screen_draw();                     /* on Qt's drawing thread: touches nothing of the object */
+  else if (id == 8) s->onPicture();
 }
+
+/* A picture has been decoded. On the decoder's side: one signal at a time is on its way to the window's thread, which draws the newest picture then */
+static AutoShell *the_shell;
+static int on_its_way;
+static void picture_came() { if (!__atomic_exchange_n(&on_its_way, 1, __ATOMIC_SEQ_CST)) QMetaObject::activate(the_shell, &shell_meta, 0, 0); }
+void AutoShell::onPicture() { __atomic_store_n(&on_its_way, 0, __ATOMIC_SEQ_CST); redraw(); }      /* first, so that a picture that comes meanwhile gives a signal of its own */
 
 static bool link_signal(QObject *sender, const char *signal, QObject *receiver, const char *slot, const char *what, Qt::ConnectionType how = Qt::AutoConnection)
 {
@@ -546,6 +559,8 @@ AutoShell *shell_start(QQuickView *view)
   shell_meta.d.superdata = qobject_meta_import;
   AutoShell *shell = new (ihu_alloc(sizeof(AutoShell) + 64)) AutoShell(view, sysui);
   view->object()->installEventFilter(shell);
+  the_shell = shell;
+  if (link_signal(shell, "2came()", shell, "1onPicture()", "a new picture", Qt::QueuedConnection)) video_came = picture_came;      /* queued: from the decoder's thread to the window's */
   link_signal(view->object(), "2frameSwapped()", shell, "1onFrame()", "frameSwapped");
   if (screen_start()) link_signal(view->object(), "2afterRendering()", shell, "1onDraw()", "afterRendering", Qt::DirectConnection);
   if (sysui) {

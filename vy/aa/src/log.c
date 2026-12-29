@@ -144,15 +144,45 @@ static void take_from(const wchar_t *stick)
   }
 }
 
-static void sticks(void)                               /* read only: nothing of ours is written to a stick */
+/* Whoever wants the logs on a stick makes a folder VYAA-logs on it: this run and the three before it go there, and nothing else is ever written to a stick */
+#define TO_STICK L"VYAA-logs"
+static int run_now;
+static void append(const wchar_t *stick, int run)      /* what the stick's file does not have yet */
 {
-  static int before;
+  static char piece[8192];
+  wchar_t from[340], to[340];
+  DWORD n, put = 0, had;
+  if (run < 1) return;
+  wsprintfW(from, L"%s\\view-%04d.log", dir, run);
+  wsprintfW(to, L"\\%s\\" TO_STICK L"\\view-%04d.log", stick, run);
+  HANDLE a = CreateFileW(from, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if (a == INVALID_HANDLE_VALUE) return;
+  HANDLE b = CreateFileW(to, GENERIC_WRITE, 0, 0, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+  if (b != INVALID_HANDLE_VALUE) {
+    had = GetFileSize(b, 0);
+    if (had <= GetFileSize(a, 0)) {
+      SetFilePointer(a, (LONG)had, 0, 0); SetFilePointer(b, (LONG)had, 0, 0);
+      while (ReadFile(a, piece, sizeof piece, &n, 0) && n && WriteFile(b, piece, n, &put, 0) && put == n) ;
+      FlushFileBuffers(b);
+    }
+    CloseHandle(b);
+  }
+  CloseHandle(a);
+}
+
+static void sticks(void)
+{
+  static int before, before_logs;
+  int logs = 0;
   wchar_t w[340];
   WIN32_FIND_DATAW s;
   int any = 0;
   HANDLE h = FindFirstFileW(L"\\UH*", &s);
   if (h != INVALID_HANDLE_VALUE) {
     do {
+      wsprintfW(w, L"\\%s\\" TO_STICK, s.cFileName);
+      if (s.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY && ihu_file_exists(w)) for (int i = before_logs ? 0 : 3; i >= 0; i--) append(s.cFileName, run_now - i);
+      logs |= ihu_file_exists(w);
       wsprintfW(w, L"\\%s\\%s", s.cFileName, APP_FOLDER);
       if (!(s.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !ihu_file_exists(w)) continue;
       any = 1;
@@ -160,7 +190,7 @@ static void sticks(void)                               /* read only: nothing of 
     } while (FindNextFileW(h, &s));
     FindClose(h);
   }
-  before = any;
+  before = any; before_logs = logs;
 }
 
 /* the first pictures as they came, for looking at them on a PC */
@@ -267,7 +297,7 @@ void log_start(const wchar_t *program)
     } while (FindNextFileW(h, &r));
     FindClose(h);
   }
-  last = last % 9999 + 1;
+  run_now = last = last % 9999 + 1;
   wsprintfW(file, L"%s\\%s-%04d.log", dir, program, last);
   wsprintfW(sample_file, L"%s\\%s-%04d.h264", dir, program, last);
   out = CreateFileW(file, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);

@@ -6,10 +6,7 @@
 #include "view.h"
 #include "args.h"
 #include "../../shared/handover.h"
-extern "C" { int has_mark(const wchar_t *name); void keep_mark(const wchar_t *name, int on);      /* core/internal.h */
-  HANDLE thread_start(const char *name, DWORD (*fn)(void *), void *arg, DWORD stack, int priority); void *dll_function(HANDLE dll, const char *name); HANDLE dll_load(const char *name); }
-#include "../../shared/removal.h"
-int view_removes, view_refused;
+extern "C" { int has_mark(const wchar_t *name); void keep_mark(const wchar_t *name, int on); }      /* core/internal.h */
 
 void operator delete(void *) noexcept {}                 /* nothing here is ever freed */
 void operator delete(void *, unsigned int) noexcept {}
@@ -19,13 +16,14 @@ static const core_app app = { g_data, L"VYCarPlay-logs" };
 
 int view_told_to_leave(void) { return vy_told_to_leave(); }
 
-/* The map on the driver display is on from the first start. After that it is as the user, or the core after a bad end, has left it. */
+/* The map on the driver display is a second video beside the picture, and off until the user wants it. 0.2.0 and 0.3.0 had switched it on by
+ * themselves, and were slow in a car: what they left is switched off once. After that it is as the user, or the core after a bad end, leaves it. */
 static void map_at_first(void)
 {
-  if (has_mark(L"vy-map-set")) return;
-  keep_mark(L"vy-map-set", 1);
-  dim_map(30);
-  LOG("[view] first start: the map on the driver display is on");
+  if (has_mark(L"vy-map-asked")) return;
+  keep_mark(L"vy-map-asked", 1);
+  dim_map(0);
+  LOG("[view] the map on the driver display is off until it is asked for");
 }
 
 static QString qs(const wchar_t *s) { return QString::fromWCharArray((const ushort_t *)s, (int)ihu_wcslen(s)); }
@@ -52,7 +50,6 @@ extern "C" int ihu_main(void)
   wsprintfW(path, L"%s\\main.qml", qdir);
 
   if (!vy_take_over(L"CarPlay", L"AA")) { LOGE("[view] VY-AA has not left: not started"); log_sync(); return 0; }
-  view_refused = vy_was_refused(g_data);
   carplay_start();                                         /* before Qt, which takes up to ten seconds while the unit starts: the iPhone may connect meanwhile */
 
   map_at_first();
@@ -78,7 +75,6 @@ extern "C" int ihu_main(void)
   LOG("[view] entering the event loop");
   int rc = QGuiApplication::exec();
   carplay_end();
-  if (view_removes) vy_remove(L"0x000000E7", g_data);
   LOG("[view] exit %d", rc);
   log_sync();                                          /* the decoders are closed by now; this is for the log only */
   return rc;

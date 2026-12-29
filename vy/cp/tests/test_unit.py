@@ -17,7 +17,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "handover", "stays", "removed", "refusedoff", "stillhere", "mapfirst", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
+STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "handover", "stays", "mapfirst", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
            "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime", "lateend", "twice", "twice_word", "queuelock"]
 STORIES += [s + "_30" for s in ("plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
                                 "rival", "connecting", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerastream", "camerarace", "cameratwice", "camerafirst", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock")] + ["race", "race2"]
@@ -198,8 +198,7 @@ layout = (0, 0, 0, 0, 0, 0, 0)
 running, free_mb = ["nk.exe", "QtArbiter.exe", "DiPO.exe", EXE], 2000
 class Vy:
     """the named events of shared/handover.h, which VY-CarPlay and VY-AA see both: there for as long as somebody has them"""
-    at, users, quits, texts, removed, answer = {}, {}, 0, {}, None, 0      # removed: what QtArbiter was asked, and how things stood then
-    object = state = lambda: None
+    at, users, quits = {}, {}, 0
 
     @staticmethod
     def open(name, on, make):
@@ -322,8 +321,6 @@ def on_call(_uc, at, _size, _):
     elif n == "WaitForSingleObject" and arg(0) in Vy.users: assert arg(1) == 0; r = Vy.look(arg(0))
     elif n == "CloseHandle" and arg(0) in Vy.users: Vy.close(arg(0)); r = 1
     elif n == "?quit@QCoreApplication@@SAXXZ": Vy.quits += 1
-    elif n == "??0NString@@QAA@PB_W@Z": w32(arg(0), 0x4E53, 0); Vy.texts[arg(0)] = wstr(arg(1)); r = arg(0)
-    elif n.startswith("?NotifyInstall@IPI_QtArbiter"): assert Vy.object(); Vy.removed = (arg(0), Vy.texts[arg(1)], Vy.texts[arg(1) + 8], Vy.state()); r = Vy.answer
     elif n == "CreateEventW": r = handle("event " + (wstr(arg(3)) if arg(3) else "")); events[r] = bool(arg(2))
     elif n == "CreateMutexW": r = handle("mutex " + (wstr(arg(2)) if arg(2) else "")); last_error = 183 if arg(2) and wstr(arg(2)) in owned else 0
     elif n == "ReleaseMutex": held.remove(files[arg(0)]); r = 1
@@ -1079,7 +1076,7 @@ def start(before=lambda: None, waits=False):
     for old in ("SD2#APL#DiPO.exe", "programs.txt", "copy-0001.log"): put(HOME + "data\\out\\" + old, b"old")
     layout = (8, 320, 748, 576, 8, 499, 3)
     cmd = alloc(256); wput(cmd, '0x00000004 %s "" "" 0:3:1:0:0x0a:2' % APP_ID)
-    if STORY != "mapfirst": put(HOME + "data\\vy-map-set")      # the map as it is after the first start: off, unless the story wants it
+    if STORY != "mapfirst": put(HOME + "data\\vy-map-asked")    # the map as it is after the first start: off, unless the story wants it
     Car.begin(); before()
     gui = Thread(base + entry, (1, 0, cmd), "first thread")
     if waits: threads.append(gui); gui.wake = now; return       # not in Qt's event loop yet: it waits for VY-AA
@@ -1582,26 +1579,6 @@ def handover():
     check("the program ends, and the next iPhone gets the car's own size", gui not in threads and picture_size() == Car.UNIT, picture_size())
 
 
-def taken_off(answer):
-    """the user takes the app off the unit"""
-    connected(); live(); Vy.answer, Vy.object, Vy.state = answer, lambda: Car.interface, lambda: (picture_size() == Car.UNIT, Decoder.freed)
-    check("not asked for by itself", Vy.removed is None)
-    press(6, 1); press(6, 1); check("the event loop is ended, once", Vy.quits == 1, Vy.quits)
-    timers.clear(); threads.append(gui); gui.wake, gui.then = now, lambda: 0; advance(5000)
-    check("QtArbiter was asked to remove this app and no other, once the car had its own size and its decoder again", Vy.removed == (2, "0x000000E7", "", (True, 1)), Vy.removed)
-    check("the program ends, and the mark is there for the case that it is not done", gui not in threads and os.path.exists(real(HOME + "data\\remove-try")))
-
-
-def removed(): taken_off(0); check("taken", "0x000000E7: taken" in the_log(), the_log()[-600:])
-def refusedoff(): taken_off(5); check("not taken, and said", "0x000000E7: NOT taken, 5" in the_log(), the_log()[-600:])
-
-
-def stillhere():
-    """the unit has not removed the app the last time: the page says so, once"""
-    put(HOME + "data\\remove-try"); start(); place(4); advance(500)
-    check("said once", props["refused"] == 1 and not os.path.exists(real(HOME + "data\\remove-try")) and Vy.removed is None, props)
-
-
 def stays():
     """VY-AA does not leave: this app does not start, and touches nothing"""
     Vy.other("AA"); start(waits=True)
@@ -1610,11 +1587,11 @@ def stays():
 
 
 def mapfirst():
-    """the very first start: the map on the driver display is on by itself, and the mark is there, so that this is done once"""
-    Dim.begin(); start(); place(4); advance(300); Dim.server(); advance(1500)
-    check("on, 30 a second, and waiting for the iPhone", now_is("dim", "dimRate") == (1, 30), props)
-    check("remembered", all(os.path.exists(real(HOME + "data\\" + f)) for f in ("vy-map-set", "dim-30")))
-    press(4, 0); advance(600); check("it can be switched off", now_is("dim") == (0,) and not os.path.exists(real(HOME + "data\\dim-30")), props)
+    """the first start after 0.3.0, which had switched the map on the driver display on by itself: it is off, once, and the user can have it"""
+    put(HOME + "data\\dim-30"); Dim.begin(); start(); place(4); advance(300); Dim.server(); advance(1500)
+    check("off", now_is("dim") == (0,) and not os.path.exists(real(HOME + "data\\dim-30")), props)
+    check("remembered", os.path.exists(real(HOME + "data\\vy-map-asked")))
+    press(4, 30); advance(600); check("it can be switched on", now_is("dim", "dimRate") == (1, 30) and os.path.exists(real(HOME + "data\\dim-30")), props)
 
 
 def rival():

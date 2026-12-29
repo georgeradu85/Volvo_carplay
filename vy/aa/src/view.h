@@ -9,7 +9,6 @@ extern const QMetaObject *const qobject_meta_import __asm__("__imp_?staticMetaOb
 extern "C" wchar_t g_base[260];                      /* the package folder, "\\HDD3\\Qt\\0x000000DA\\" */
 
 /* main.cpp */
-extern int view_removes, view_refused;               /* the user wants the app off the unit, see shared/removal.h; and the last time the unit has not done it */
 int view_told_to_leave(void);                         /* VY-CarPlay has been opened: see shared/handover.h */
 
 /* shell.cpp */
