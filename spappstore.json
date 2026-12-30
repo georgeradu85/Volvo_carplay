@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "name": "VY Sensus",
+  "discoverable": false,
+  "apps": [
+    {
+      "id": "0x000000E8",
+      "name": "VY-AA",
+      "version": "0.1.0",
+      "versionCode": 1,
+      "summary": "Experimental USB Android Auto in full view. Requires native Android Auto. Disable its auto-launch.",
+      "author": "VY / Android Auto+ contributors",
+      "url": "VY-AA-0.1.0.zip",
+      "size": 1855018,
+      "sha256": "d1ba281f437db631d7228ebfd1f109d2174c1d8dda7913284a7ca6c97c20698a",
+      "ihu": [
+        "3.2"
+      ]
+    },
+    {
+      "id": "0x000000E7",
+      "name": "VY-CarPlay",
+      "version": "0.2.0",
+      "versionCode": 2,
+      "summary": "USB CarPlay Full 0.6.4-beta with VY icons. Experimental driver display map. Do not install alongside CarPlay Full or Lysview.",
+      "author": "nis057489 & contributors / VY packaging",
+      "url": "VY-CarPlay-0.2.0.zip",
+      "size": 442437,
+      "sha256": "6ab4ad7c20cf1cd26c0163e70da9f89bdc05b44b7089a3286f9bcc409c46731a",
+      "ihu": [
+        "3.2"
+      ],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "versionCode": 1,
+          "url": "VY-CarPlay-0.1.0.zip",
+          "size": 436676,
+          "sha256": "d065bce3746e82873fbb13f0983c0470e09e42b2ac91b7e895c384204f845b68",
+          "ihu": [
+            "3.2"
+          ]
+        }
+      ]
+    }
+  ]
+}
